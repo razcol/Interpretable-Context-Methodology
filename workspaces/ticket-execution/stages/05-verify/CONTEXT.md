@@ -16,7 +16,7 @@ Check each acceptance line in the running app with a headless browser, and recor
 | Steps | `references/verify-steps.md` | Full file | Server, browser commands, report shape |
 | Tools | `../../shared/tools.md` | "run_claim.py", "dev_server.py", "Writing records" | The run's ports, start or reuse the server |
 | Browser | `../../../../_core/skills/browser-cdp/SKILL.md` | "Which script to run", "Output contract", "Interaction steps" | Screenshots, annotations, measure, interact, capture |
-| Repos | `<data-root>/workspaces/ticket-execution/repos.md` | "Test logins" (the root's row) | Sign-in steps file, secret key names, form submits |
+| Repos | `<data-root>/workspaces/ticket-execution/repos.md` | "Test logins" (the root's row), and "Notes" lines for the run's key and repo | Sign-in steps file, secret key names, form submits |
 | Repo rows | `../../shared/repo-rows.md` | "Test logins" | What Session and Form submits mean |
 
 ## Process

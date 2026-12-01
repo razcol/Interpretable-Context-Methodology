@@ -28,7 +28,7 @@ Patterns fill in `<id>` (the ticket number), `<kebab>`, `<Sentence>` (from plan 
 - `<base>` is the run's `Base` from the brief, or the row's Base when none was passed. Stage 01 writes it into `intake.md`, stage 03 copies it into `plan.md`, and stages 04 to 07 take it from `plan.md`. A record without a `base:` line (an older run) means the row's Base.
 - Stage 06 adds a test route to the row the first time you give one.
 - PR target and PR link: when the run's `<base>` equals the row's Base, the PR target and PR link stay the row's (replacing `<branch>` with the branch name, URL-encoded, except that `/` stays as `/`). When the run's `<base>` is another branch, the PR target is the run's `<base>`, and the link's `dest=` value or compare base is replaced with that branch; a link containing neither form has no URL and stage 07 reports the pushed branch and the run's `<base>` instead. A row whose PR link is `none` has no link: stage 07 reports the pushed branch and its PR target instead.
-- A line under "Notes" for the run's key or repo applies to every stage that reads the row.
+- A line under "Notes" for the run's key or repo applies to every stage whose Inputs load "Notes".
 
 ## Lint
 

@@ -12,7 +12,7 @@ After you approve: stage the reviewed files, commit with the key, push the branc
 | Stage 03 | `<runs>/<RUN>/03-plan/plan.md` | "base", "Change" | Diff/PR base and commit subject source |
 | Steps | `references/release-steps.md` | Full file | Commands, record |
 | Git | `../../shared/git-rules.md` | "Allowed per stage", "Never staged", "Commit and PR" | Limits, subject, PR URL |
-| Repos | `<data-root>/workspaces/ticket-execution/repos.md` | The root's row | Commit subject pattern, PR target, PR link |
+| Repos | `<data-root>/workspaces/ticket-execution/repos.md` | The root's row, and "Notes" lines for the run's key and repo | Commit subject pattern, PR target, PR link |
 | Repo rows | `../../shared/repo-rows.md` | "Columns", "Rules" | How to fill the patterns and the PR link |
 
 ## Process

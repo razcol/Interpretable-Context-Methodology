@@ -21,7 +21,7 @@ Capture clean "before" screenshots of the pages the plan will check, on a branch
 | Tools | `../../shared/tools.md` | "run_claim.py", "dev_server.py", "Writing records" | The run's ports, start the server, write the record |
 | Browser | `../../../../_core/skills/browser-cdp/SKILL.md` | "Which script to run", "Output contract", "Interaction steps" | Screenshots and the sign-in call |
 | Verify | `../05-verify/references/verify-steps.md` | "Run ports and browser", "Pages behind a login" | Same ports, profile, sign-in call and screenshot names as stage 05 |
-| Repos | `<data-root>/workspaces/ticket-execution/repos.md` | "Test logins" (the root's row) | Sign-in steps file, secret key names, form submits |
+| Repos | `<data-root>/workspaces/ticket-execution/repos.md` | "Test logins" (the root's row), and "Notes" lines for the run's key and repo | Sign-in steps file, secret key names, form submits |
 | Repo rows | `../../shared/repo-rows.md` | "Test logins" | What Session and Form submits mean |
 | Git | `../../shared/git-rules.md` | "Allowed per stage", "Your work comes first" | Limits |
 
