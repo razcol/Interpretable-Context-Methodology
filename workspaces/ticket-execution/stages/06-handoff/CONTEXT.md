@@ -16,7 +16,7 @@ Hand you the work ready to review: the app running on the changed code, the exac
 | Tools | `../../shared/tools.md` | "run_claim.py", "dev_server.py", "review_urls.py", "Writing records" | The run's ports, server check, changed files to routes |
 | Repos | `<data-root>/workspaces/ticket-execution/repos.md` | The root's row, its "Notes", and its "Test logins" row | Test route, PR target, sign-in |
 | Repo rows | `../../shared/repo-rows.md` | "Columns", "Test logins" | How to read the row |
-| Stage 03, 01 | `<runs>/<RUN>/03-plan/plan.md` "Questions", "Risks", any "conflict" line; `<runs>/<RUN>/01-intake/intake.md` | Lines that flag Jira text or comments against a ticket screenshot | Conflicts to surface in `handoff.md` |
+| Stage 03, 01 | `<runs>/<RUN>/03-plan/plan.md` "Questions", "Risks", any "conflict" line; `<runs>/<RUN>/01-intake/intake.md` | Lines that flag Jira text or comments against a ticket screenshot; every `kind: behaviour` question without `answered:` | Conflicts and behaviour defaults to surface in `handoff.md` |
 | Tool | `../../tools/evidence_html.py` | Header docstring (`--help`) | One self-contained `evidence.html`: Before (Baseline) from `03b-baseline/shots/` beside Annotated After from `05-verify/shots/`, paired by filename, plus ticket attachments when present |
 | Browser | `../../../../_core/skills/browser-cdp/SKILL.md` | "Which script to run", "Interaction steps" | The fresh request |
 | Sign-in | `../05-verify/references/verify-steps.md` | "Pages behind a login" | The one call for a page behind a login |

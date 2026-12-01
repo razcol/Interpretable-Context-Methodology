@@ -95,9 +95,9 @@ version: 1
 - sign-ins: <N> (add `(1 retry on <page>)` when a page was retried once)
 - result: <N PASS, N FAIL, N NOT VERIFIED>
 
-| # | Line | Check | Result | Evidence |
-|---|------|-------|--------|----------|
-| 1 | <line> | screenshot 1440, 375 | PASS | `shots/row1__1440x900.png` (annotations applied: true), vs baseline `03b-baseline/shots/row1__1440x900.png`: <difference>; matches image-2026...png except <...> |
+| # | Kind | Line | Check | Result | Evidence |
+|---|------|------|-------|--------|----------|
+| 1 | change | <line> | screenshot 1440, 375 | PASS | `shots/row1__1440x900.png` (annotations applied: true), vs baseline `03b-baseline/shots/row1__1440x900.png`: <difference>; matches image-2026...png except <...> |
 
 ## Console and page errors
 <New errors per URL, or none.>
@@ -105,3 +105,5 @@ version: 1
 ## Not verified
 <Each row with the reason and what you can do to check it. Or none.>
 ```
+
+`Kind` is copied from the plan's checklist row (`change` when the plan has no Kind column).

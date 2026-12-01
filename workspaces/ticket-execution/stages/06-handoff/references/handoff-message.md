@@ -58,6 +58,8 @@ Branch `<branch>` in `<work tree>`, nothing staged or committed. Diff against `o
 
 <Only when the plan or intake flagged a conflict between Jira text or comments and a ticket screenshot: **Ticket conflict (a note):** <Jira text or comment says X; the screenshot shows Y>. The change follows <X | Y>. Confirm which is right.>
 
+<Only when plan "Questions" has a `kind: behaviour` question without `answered:`: **Defaults taken (behaviour):** one line each, the question and the default this run took.>
+
 Checklist: <N> of <M> passed. Report: `<runs>/<RUN>/05-verify/verify-report.md`.
 Before (Baseline) vs. Annotated After, one click: [`evidence.html`](<wslPath>) (Windows: `<wslPath>`; Linux: `<html path>`). Raw files: `<runs>/<RUN>/05-verify/shots/` (after) and `<runs>/<RUN>/03b-baseline/shots/` (before, when present).
 
@@ -88,6 +90,10 @@ On a `sessionStorage` root, add to the Not verified line that the session does n
 
 Run `python3 <ws>/tools/evidence_html.py <runs>/<RUN> --key <KEY>` once, after the screenshots exist. It writes `<runs>/<RUN>/06-handoff/evidence.html`, which bundles the Before (Baseline) shots from `03b-baseline/shots/` and the Annotated After shots from `05-verify/shots/` side by side, paired by filename, as the proof of the change. The ticket attachments sit in a "Ticket Reference" section when present. A run without baseline shots gets the older Ticket vs verified layout. Every image is embedded, so one file opens anywhere with no server and no copied paths, and prints JSON with `html` (Linux path) and `wslPath` (`\\wsl.localhost\<distro>\...`, distro from `WSL_DISTRO_NAME`, default `Ubuntu`). Put both paths in the message next to the raw `shots/` path, as in the Checklist line above. The `wslPath` pastes into the Windows Explorer or browser address bar; the Linux path is for a WSL shell or editor. Copy the paths from the tool's output. Do not type them. When the tool fails, give the raw `shots/` path alone and say in one clause that the page was not built.
 
+## Behaviour defaults
+
+List every plan "Questions" entry with `kind: behaviour` and no `answered:` marker, one line each with the default the run took, in the message and in `handoff.md`. A plan without kind tags counts every question as `kind: behaviour` (`../../03-plan/references/plan-shape.md` "Rules", Kinds).
+
 ## Ticket conflicts
 
 When the plan or intake flags that the Jira text or a comment disagrees with a ticket screenshot (for example a label's casing or a different copy line), do not choose one side without saying so. Add the **Ticket conflict** note to the message and the same note to `handoff.md`: what each says, which one the change followed (the plan's choice), and that you can confirm. Conflicts nobody flagged are not hunted for here, and the note does not change a PASS, the ready line or the checklist count.
@@ -115,6 +121,7 @@ version: 1
 - server check: <alive | restarted, alive | stopped, not answering> at <date time>
 - evidence: <wslPath> (Linux: <html path>) | not built: <why>
 - ticket conflicts: <one line each, both sides and the side the change followed | none flagged>
+- behaviour defaults: <one line each, every `kind: behaviour` question in plan "Questions" without `answered:`, and the default the run took | none>
 ```
 
 Stage 07 compares the tree with "files" before it stages anything.
