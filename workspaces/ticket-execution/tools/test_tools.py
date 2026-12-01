@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for intake.py, review_urls.py, dev_server.py and write_record.py. Run: python3 tools/test_tools.py"""
+"""Tests for intake.py, review_urls.py, dev_server.py, write_record.py and extra_lint.py. Run: python3 tools/test_tools.py"""
 
 import argparse
 import contextlib
@@ -729,6 +729,172 @@ class WriteRecordTests(unittest.TestCase):
             code, data = self.write("05", key, self.RECORD, "--run", bad_run)
             self.assertEqual(code, 2, (key, bad_run))
             self.assertFalse(data["ok"])
+
+
+class ExtraLintTests(unittest.TestCase):
+    EXAMPLE = HERE.parent / "targets" / "review-rules" / "global.lint.example.json"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.repo = Path(self.tmp, "repo")
+        self.repo.mkdir()
+        make_repo(self.repo)
+        self.rules = Path(self.tmp, "rules")
+        self.rules.mkdir()
+
+    def git(self, *a):
+        return subprocess.run(["git", "-C", self.repo, *a], check=True, capture_output=True, text=True).stdout.strip()
+
+    def rule(self, id_, files=("**/*.js",), pattern="#[0-9a-f]{3}", level="block"):
+        return {"id": id_, "files": list(files), "pattern": pattern, "message": "m", "level": level}
+
+    def write_rules(self, name, rules, **extra):
+        Path(self.rules, name).write_text(json.dumps({"version": 1, **extra, "rules": rules}))
+
+    def lint(self, *extra, base="dev", wt=None, rules_dir=None):
+        res = run(HERE / "extra_lint.py", "--work-tree", wt or self.repo, "--base", base, "--repo", "colm",
+                  "--rules-dir", rules_dir or self.rules, *extra)
+        return res.returncode, json.loads(res.stdout)
+
+    def append(self, rel, text):
+        p = Path(self.repo, rel)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with p.open("a") as fh:
+            fh.write(text)
+
+    def test_block_and_flag_hits(self):
+        self.write_rules("global.lint.json", [self.rule("hex"), self.rule("todo", pattern="TODO", level="flag")])
+        self.append("code/app/components/Hero/index.js", "const c = '#fff';\n// TODO later\n")
+        code, data = self.lint("--enable", "hex,todo")
+        self.assertEqual(code, 1, data)
+        self.assertEqual(data["blocking"], 1)
+        self.assertEqual(data["enabled"], ["hex", "todo"])
+        self.assertEqual(data["hits"], [
+            {"id": "hex", "file": "code/app/components/Hero/index.js", "line": 2, "text": "const c = '#fff';",
+             "level": "block"},
+            {"id": "todo", "file": "code/app/components/Hero/index.js", "line": 3, "text": "// TODO later",
+             "level": "flag"},
+        ])
+        code, data = self.lint("--enable", "todo")
+        self.assertEqual(code, 0, data)
+        self.assertEqual([h["id"] for h in data["hits"]], ["todo"])
+        self.assertEqual(data["blocking"], 0)
+
+    def test_untracked_and_committed_lines_are_scanned(self):
+        self.write_rules("global.lint.json", [self.rule("hex", level="flag")])
+        self.append("code/app/New.js", "a\nconst c = '#abc';\n")
+        self.append("code/app/components/Buy/index.js", "const d = '#def';\n")
+        self.git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "change")
+        code, data = self.lint("--enable", "hex")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(sorted((h["file"], h["line"]) for h in data["hits"]),
+                         [("code/app/New.js", 2), ("code/app/components/Buy/index.js", 2)])
+
+    def test_missing_rules_dir_gives_zero_rules(self):
+        self.append("code/app/New.js", "const c = '#abc';\n")
+        code, data = self.lint("--enable", "hex", rules_dir=Path(self.tmp, "nope"))
+        self.assertEqual(code, 0, data)
+        self.assertEqual((data["enabled"], data["hits"]), ([], []))
+
+    def test_opt_in_is_required(self):
+        self.write_rules("global.lint.json", [self.rule("hex")])
+        self.write_rules("colm.lint.json", [self.rule("hex-repo")])
+        self.append("code/app/New.js", "const c = '#abc';\n")
+        for extra in ((), ("--enable", "none")):
+            code, data = self.lint(*extra)
+            self.assertEqual(code, 0, data)
+            self.assertEqual((data["enabled"], data["hits"]), ([], []))
+        code, data = self.lint("--enable", "hex")
+        self.assertEqual(code, 1, data)
+        self.assertEqual({h["id"] for h in data["hits"]}, {"hex"})
+        code, data = self.lint("--enable", "code-comments,unknown")
+        self.assertEqual(code, 0, data)
+        self.assertEqual((data["enabled"], data["hits"]), ([], []))
+
+    def test_example_is_never_applied(self):
+        self.write_rules("global.lint.json", [], _example=self.rule("hex"))
+        self.append("code/app/New.js", "const c = '#abc';\n")
+        code, data = self.lint("--enable", "hex")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(data["hits"], [])
+
+    def test_globs(self):
+        self.write_rules("global.lint.json", [self.rule("js", level="flag"),
+                                              self.rule("css", files=("**/*.{css,scss}",), level="flag"),
+                                              self.rule("one", files=("code/*.js",), level="flag")])
+        self.append("top.js", "#abc\n")
+        self.append("code/app/deep/x.js", "#abc\n")
+        self.append("code/app/deep/y.scss", "#abc\n")
+        self.append("code/z.css", "#abc\n")
+        self.append("code/app/w.txt", "#abc\n")
+        code, data = self.lint("--enable", "js,css,one")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(sorted((h["id"], h["file"]) for h in data["hits"]), [
+            ("css", "code/app/deep/y.scss"), ("css", "code/z.css"),
+            ("js", "code/app/deep/x.js"), ("js", "top.js"),
+        ])
+
+    def test_comment_added_rule(self):
+        example = json.loads(self.EXAMPLE.read_text())
+        self.assertEqual([r["id"] for r in example["rules"]], ["comment-added"])
+        self.assertIn("_example", example)
+        shutil.copyfile(self.EXAMPLE, Path(self.rules, "global.lint.json"))
+        self.append("code/app/components/Card/Card.module.css", "color: #fff;\n/* x */\n")
+        self.append("code/app/components/Hero/index.js",
+                    '#count = 0;\nconst u = "https://x";\n  * 2\n  // why\n{/* x */}\nx(); // trailing\n')
+        code, data = self.lint("--enable", "comment-added")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(sorted(h["text"] for h in data["hits"]), ["  // why", "/* x */", "{/* x */}"])
+        self.assertEqual({h["level"] for h in data["hits"]}, {"flag"})
+
+    def test_bad_input_exits_2(self):
+        good = self.rule("hex")
+        cases = {"invalid json": ("global.lint.json", "{"),
+                 "no rules": ("global.lint.json", json.dumps({"version": 1})),
+                 "bad level": ("colm.lint.json", json.dumps({"rules": [{**good, "level": "warn"}]})),
+                 "bad pattern": ("global.lint.json", json.dumps({"rules": [{**good, "pattern": "("}]}))}
+        for field in ("id", "files", "pattern", "message", "level"):
+            cases["no " + field] = ("global.lint.json",
+                                    json.dumps({"rules": [{k: v for k, v in good.items() if k != field}]}))
+        for label, (name, text) in cases.items():
+            for f in self.rules.iterdir():
+                f.unlink()
+            Path(self.rules, name).write_text(text)
+            code, data = self.lint("--enable", "hex")
+            self.assertEqual(code, 2, label)
+            self.assertFalse(data["ok"])
+            self.assertIn(name, data["error"], label)
+        for f in self.rules.iterdir():
+            f.unlink()
+        self.write_rules("global.lint.json", [good])
+        self.write_rules("colm.lint.json", [good])
+        code, data = self.lint("--enable", "hex")
+        self.assertEqual(code, 2)
+        self.assertIn("hex", data["error"])
+        Path(self.rules, "colm.lint.json").unlink()
+        plain = Path(self.tmp, "plain")
+        plain.mkdir()
+        self.assertEqual(self.lint(wt=plain)[0], 2)
+        self.assertEqual(self.lint(base="no-such-ref")[0], 2)
+        res = run(HERE / "extra_lint.py", "--work-tree", self.repo, "--base=--output=x", "--repo", "colm",
+                  "--rules-dir", self.rules)
+        self.assertEqual(res.returncode, 2, res.stdout)
+        self.assertFalse(Path(self.repo, "x").exists())
+
+    def test_base_forms_give_the_same_hits(self):
+        self.write_rules("global.lint.json", [self.rule("hex", level="flag")])
+        self.append("code/app/components/Hero/index.js", "const c = '#fff';\n")
+        self.append("code/app/New.js", "const c = '#abc';\n")
+        want = self.lint("--enable", "hex")
+        self.assertEqual(len(want[1]["hits"]), 2)
+        bare = Path(self.tmp, "origin.git")
+        subprocess.run(["git", "init", "-q", "--bare", bare], check=True, capture_output=True)
+        self.git("remote", "add", "origin", str(bare))
+        self.git("push", "-q", "origin", "dev")
+        self.git("fetch", "-q", "origin")
+        for base in ("refs/heads/dev", self.git("rev-parse", "dev"), "origin/dev"):
+            self.assertEqual(self.lint("--enable", "hex", base=base), want, base)
 
 
 if __name__ == "__main__":

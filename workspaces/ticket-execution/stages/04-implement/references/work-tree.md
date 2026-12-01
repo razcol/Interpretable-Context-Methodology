@@ -52,6 +52,19 @@ Use the command in `<data-root>/workspaces/ticket-execution/repos.md` "Lint" for
 
 When `node_modules` is missing in a fresh worktree, lint runs in stage 05 after the install. Record "lint deferred to 05", and report the Lint audit row as `deferred`, not pass.
 
+## Extra lint
+
+Lint rules kept in the data root, outside the repo (`../../../shared/repo-rows.md` "Review rules"). After lint, run `extra_lint.py` (`../../../shared/tools.md` "extra_lint.py") on the work tree:
+
+```bash
+python3 <ws>/tools/extra_lint.py --work-tree <work tree> --base <base ref> --repo <repo> --enable <the repo's "Opted-in rules" ids, or none>
+```
+
+- With `none` it applies nothing; the record's "Lint" says `extra lint: no rule opted in`.
+- It scans only added lines, so every hit comes from the change. Fix every `block` hit and run it again until it exits 0. A `block` hit that cannot be fixed stops the stage: report the rule id and the file and line.
+- List each `flag` hit in the record's "Lint" as `<id> <file>:<line>` for the reviewer. Judge `comment-added` hits against "Code comments" below.
+- Exit 2 is bad input (a rules file or the base). Report the error; do not edit the rules files.
+
 ## Code comments
 
 Rule id `code-comments`. It applies only when the run's repo lists `code-comments` in `<data-root>/workspaces/ticket-execution/repos.md` "Opted-in rules" (`../../../shared/repo-rows.md` "Opted-in rules"). Otherwise skip this section: the record's `- rules:` line says `none opted in` (or the ids the row lists), and "Comments kept" and "Comments removed" say `none`.
@@ -87,6 +100,7 @@ version: 1
 
 ## Lint
 <command and result, or "deferred to 05">
+- extra lint: <exit code and enabled ids, or "no rule opted in">; flag hits: <id file:line, one per line, or none>
 
 ## Comments kept
 - `<file:line>`: <reason>, or none

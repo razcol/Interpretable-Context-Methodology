@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "_example": {
+    "id": "<rule id>",
+    "files": ["<glob>"],
+    "pattern": "<regex on an added line>",
+    "message": "<why>",
+    "level": "<block|flag>"
+  },
+  "rules": [
+    {
+      "id": "comment-added",
+      "files": ["**/*.{js,jsx,ts,tsx,css,scss}"],
+      "pattern": "^\\s*(//|/\\*|\\{\\s*/\\*)",
+      "message": "Added comment: keep only when the code would be misread without it (code-comments)",
+      "level": "flag"
+    }
+  ]
+}

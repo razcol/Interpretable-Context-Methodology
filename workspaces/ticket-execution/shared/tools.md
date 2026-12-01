@@ -1,6 +1,6 @@
 # Tools
 
-Four scripts in `tools/`, plus the shared run claim helper `_core/data-root/run_claim.py` ("run_claim.py" below). Python 3 standard library only. Each prints one JSON object. `<ws>` is this workspace folder in the ai-system checkout the run is in, `<checkout>/workspaces/ticket-execution`. `<checkout>` is the path `python3 ../../_core/data-root/data_root.py checkout` prints from the workspace folder; the brief gives both as real paths (`CLAUDE.md`). Never type another checkout's path. Tests: `python3 <ws>/tools/test_tools.py`.
+Six scripts in `tools/`, plus the shared run claim helper `_core/data-root/run_claim.py` ("run_claim.py" below). Python 3 standard library only. Each prints one JSON object. `<ws>` is this workspace folder in the ai-system checkout the run is in, `<checkout>/workspaces/ticket-execution`. `<checkout>` is the path `python3 ../../_core/data-root/data_root.py checkout` prints from the workspace folder; the brief gives both as real paths (`CLAUDE.md`). Never type another checkout's path. Tests: `python3 <ws>/tools/test_tools.py`.
 
 ## Permissions
 
@@ -103,3 +103,15 @@ python3 <ws>/tools/review_urls.py --app-root <app root> --base <base ref> --port
 - `kind` per file: `static`, `dynamic` (route keeps `[param]`), `wordpress` (only through the catch-all CMS page), `section` (`components/Sections/<Name>/`), `template` (`components/Templates/<Name>/`), `all-pages` (root layout), `unmapped`.
 - `sharedStringsOnly` lists routes reached only through a changed locale file whose changed keys that route does not use. They are not in `urls`. When the script cannot tell, the route stays in `urls`. Each locale file's entry has `changedKeys` (`null` when it cannot tell).
 - `urls` are ready to open. `needsAnswer` lists files whose page the code cannot tell: the plan's review URLs, the test route, or you fill those in.
+
+## extra_lint.py (stages 04, 04b)
+
+```bash
+python3 <ws>/tools/extra_lint.py --work-tree <work tree> --base <base ref> --repo <repo> --enable <the repo's "Opted-in rules" ids, or none>
+```
+
+- Checks only added lines: `git diff -U0 <base ref>` of the work tree (committed or not) plus every line of untracked files. `<base ref>` is the run's, from `plan.md` (`origin/<base>` when the plan has no `base ref` line). `<repo>` is the table's Repo value (`shared/repo-rows.md` "Review rules").
+- Rules come from `<data-root>/workspaces/ticket-execution/review-rules/global.lint.json` and `<repo>.lint.json` (`--rules-dir` overrides the folder, for tests and replays). A missing file means zero rules. A rule applies only when its id is in `--enable`; no `--enable`, or `none`, applies nothing; an id no file defines (for example `code-comments`) is ignored.
+- A rules file is `{"version": 1, "_example": {...}, "rules": [...]}`; only `rules` is read. A rule is `{"id", "files": [globs], "pattern": regex on an added line, "message", "level": "block" | "flag"}`. Globs match the repo-relative path git prints: `**/` is zero or more folders, `*` stays in one folder, `{a,b}` expands. An id may be in only one of the two files.
+- Prints `{"ok", "enabled": [ids applied], "hits": [{"id", "file", "line", "text", "level"}], "blocking": N}`.
+- Exit 0 no `block` hit, 1 any `block` hit, 2 bad input: a rules file that is not valid JSON or has no `rules` list, a rule missing a field, a `level` other than `block` or `flag`, a `pattern` that does not compile, an id in both files, a `--work-tree` that is not a git work tree, or a `--base` that is not a commit. The error names the file and the rule.

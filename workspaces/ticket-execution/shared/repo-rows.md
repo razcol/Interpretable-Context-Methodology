@@ -97,6 +97,10 @@ An id in a row whose home does not define it, or does not exist, does nothing.
 
 A rule here is a check on the code a change contains. The workflow's own steps (git rules, lint, verify, release) and the repo's own files (`.rovodev/.review-agent.md`, its lint config through "Lint") are not opted-in rules and run for every repo.
 
+## Review rules
+
+The folder `<data-root>/workspaces/ticket-execution/review-rules/` holds `global.lint.json` and `<repo>.lint.json` (lint rules for `extra_lint.py`, `shared/tools.md` "extra_lint.py") and `<repo>.md` (prose rules for the reviewer). All are user data, never in the repo. `<repo>` is the table's Repo value (the name `intake.md` "repo" holds), never the root folder name. A rule in any of them applies only when its id is opted in ("Opted-in rules").
+
 ## Test logins
 
 A repo in the table's "Test logins" has pages behind a login on the local dev server. Stages 05 and 06 sign in with the row's steps file and the secrets file the table names (mode 600, outside every repo). Agents never open, print or copy that file, and never put its values in a prompt, a record or chat; `interact.js --secrets-file` reads it.
