@@ -11,9 +11,9 @@ After stage 06 the run stops for your review of the running app. Only `approve <
 | Stage | Allowed | Never |
 |-------|---------|-------|
 | 01 to 03 | Read files, `git log`, `git show`, `git diff`, `git fetch`, and the read-only `git grep`, `git ls-tree`, `git cat-file -e` and `git rev-parse` (`shared/repo-rows.md` "Base forms"). Stage 02 may also run the wp-graphql commands named in its rules. Those commands write nothing under the root | Any edit under the root, branch, checkout, worktree |
-| 04 | `git fetch`, create the branch and work tree named in `plan.md`, edit files | `git add`, `stash`, `commit`, `amend`, `reset`, `rebase`, `push`, PR API calls |
-| 05, 06 | Run lint, the dev server and the browser | Same as 04, and no code edits (a fix is a new stage 04 assignment) |
-| 07 | `git add` of the reviewed files, `commit`, `push -u origin <branch>` | `--force`, `amend`, PR API calls, Jira writes |
+| 04 | `git fetch`, create the branch and work tree named in `plan.md`, edit files, `tools/version_snapshot.py take --record` (a temporary index and a private ref; your index, stash and branch are untouched, and no commit lands on the branch) | `git add`, `stash`, `commit`, `amend`, `reset`, `rebase`, `push`, PR API calls |
+| 05, 06 | Run lint, the dev server and the browser, `tools/version_snapshot.py take` (no `--record`) and `diff` | Same as 04, and no code edits (a fix is a new stage 04 assignment) |
+| 07 | `git add` of the reviewed files, `commit`, `push -u origin <branch>`, `tools/version_snapshot.py take`, `diff` and `clean` | `--force`, `amend`, PR API calls, Jira writes |
 
 Force-push and amend run only when you type those words for that key. Amend means the file is gone from the commit as if it was never there.
 
@@ -28,6 +28,7 @@ Force-push and amend run only when you type those words for that key. Amend mean
 
 - Never stash, reset, checkout over or delete changes that were in the tree before the run. If the root is dirty, the plan uses a worktree.
 - Never delete a branch or a worktree. Stage 07 leaves both in place.
+- Version refs `refs/ticket-execution/<RUN>/*` are private to the run. They are never pushed: no `git push --mirror`, no `git push origin 'refs/*'`, no push of any `refs/ticket-execution/` ref. Stage 07 or `stop` deletes them when the run ends. They are not branches; the rule "never delete a branch" does not cover them.
 - A bundle of tickets is one branch only when `plan.md` says so, and then one commit per key.
 
 ## Commit and PR

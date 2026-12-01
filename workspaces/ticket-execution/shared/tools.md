@@ -1,6 +1,6 @@
 # Tools
 
-Six scripts in `tools/`, plus the shared run claim helper `_core/data-root/run_claim.py` ("run_claim.py" below). Python 3 standard library only. Each prints one JSON object. `<ws>` is this workspace folder in the ai-system checkout the run is in, `<checkout>/workspaces/ticket-execution`. `<checkout>` is the path `python3 ../../_core/data-root/data_root.py checkout` prints from the workspace folder; the brief gives both as real paths (`CLAUDE.md`). Never type another checkout's path. Tests: `python3 <ws>/tools/test_tools.py`.
+Seven scripts in `tools/`, plus the shared run claim helper `_core/data-root/run_claim.py` ("run_claim.py" below). Python 3 standard library only. Each prints one JSON object. `<ws>` is this workspace folder in the ai-system checkout the run is in, `<checkout>/workspaces/ticket-execution`. `<checkout>` is the path `python3 ../../_core/data-root/data_root.py checkout` prints from the workspace folder; the brief gives both as real paths (`CLAUDE.md`). Never type another checkout's path. Tests: `python3 <ws>/tools/test_tools.py`.
 
 ## Permissions
 
@@ -16,6 +16,7 @@ The chat is often rooted in the app repo, so the records, the browser and the ot
 | `npm run lint` or `npx eslint` in an app root | `all` |
 | `write_record.py` | `all` (it writes outside the app-repo sandbox) |
 | `run_claim.py` (every command) | `all` (it writes claims and commits in the data root) |
+| `version_snapshot.py` (every command) | `all` (it writes refs in a root outside the chat's folder) |
 | wp-graphql `python3 scripts/wp_graphql.py` (every command, run from the skill folder) | `all` |
 
 `git status`, `git diff` and reads need none. `dev_server.py status` needs `all`: a sandboxed status reports "not answering" when the server is up. Never restart on that result.
@@ -87,10 +88,27 @@ python3 <ws>/tools/dev_server.py down --state <runs>/<RUN>/05-verify/dev-server.
 - On reuse, `up` writes the state file too. When the server is the one this key's earlier `up` started, `startedByUs` stays true. Any other server is recorded with its live pid and `startedByUs: false`, and `down` leaves it running. Do not edit `dev-server.json` by hand. `up` probes `--path` on a reused server until it answers below 500 or `--timeout` runs out, and exits 7 otherwise, like a fresh start. The state file records `listenerPid`, the process on the port, next to `pid`, the npm process group that `down` stops.
 - Run `up` as a background shell command (do not block on it), then wait for its JSON. A foreground call that ends can take the server down with it. `up` needs full network access (AWS for `loadenv`, the database for `prisma db pull`) and no sandbox.
 - First start in a fresh worktree runs `npm ci` and can take several minutes. First page compile takes about 30 seconds.
-- `schema` says whether `prisma db pull` rewrote `prisma/schema.prisma` and whether it was restored. `devArtifacts` lists files the start created (Next 16 writes `AGENTS.md`). Neither is part of the work.
+- `schema` says whether `prisma db pull` rewrote `prisma/schema.prisma` and whether it was restored. `devArtifacts` lists files the start created (Next 16 writes `AGENTS.md`); `up` also appends them to `dev-artifacts.txt` next to the state file, which `down` keeps. Neither is part of the work.
 - Exit 0 ok, 2 bad arguments or no free port, 5 install failed, 6 the server exited (read `tail`), 7 no answer before the timeout.
 - Exit 0 means the starter returned. `httpStatus` in that JSON is the startup request. A later notice that this command finished is the starter ending. It does not mean the server stopped, and it does not mean a new browser still gets the review screen. Check with `status`, then request the review path again.
 - `down` stops only a server `up` started for this key (`startedByUs` true).
+
+## version_snapshot.py (stages 04, 05, 07, and stop)
+
+```bash
+V="python3 <ws>/tools/version_snapshot.py"; A="--work-tree <work tree> --run <RUN> --run-dir <runs>/<RUN>"
+V take  $A [--record] [--compare-tree <tree id>] [--exclude <pathspec>...]   # tree of the work tree; --record keeps it as a version
+V diff  $A (--from v<N> | --from-tree <tree id>) (--to v<M>|HEAD|worktree | --to-tree <tree id>) [--exclude <pathspec>...]
+V list  $A                                                                     # every version with its tree and commit id
+V clean $A                                                                     # deletes every ref under refs/ticket-execution/<RUN>/
+```
+
+- `take` builds the tree on a temporary index outside the work tree (`read-tree HEAD`, `add -A`, the exclusion list reset to `HEAD`'s entries, `write-tree`). Your index, stash and branch are untouched. It prints `tree`, `latest` (`v<N>` or `null`), `equalsLatest` and `excluded`; with `--compare-tree`, also `equals`. Compare by the tree id a record holds, never by a ref name.
+- `take --record` with a tree no version of this run has commits it (parent: the latest version, or `HEAD` when none) and points `refs/ticket-execution/<RUN>/v<N+1>` at it (`"new": true`). A tree that a version of this run already has prints that version with `"new": false`.
+- Version number: N is the highest `v<K>` among the run's refs and every `- version:` line of `04-implement/implement-record.md`, `05-verify/verify-report.md`, every file in `05-verify/history/` and `07-release/release-record.md` (`## Earlier releases` included); 0 when there is none. A number is never reused, also after `clean` or `stop`. The tool reads those `05-verify/` and `07-release/` files itself; the stage agent does not.
+- Exclusion list (every `take` and `diff`; the rule's home is `shared/git-rules.md` "Never staged"): the dev-server paths of that section's second bullet (`code/AGENTS.md`, `code/.env*`, `.next/`, logs), every `devArtifacts` entry of `03b-baseline/dev-server.json` and `05-verify/dev-server.json`, every line of `03b-baseline/dev-artifacts.txt` and `05-verify/dev-artifacts.txt` in the run folder, and every `--exclude`. An excluded tracked file keeps `HEAD`'s content; an excluded untracked file is left out. `diff` never lists an excluded path.
+- `clean` prints `removed`; afterwards `git for-each-ref refs/ticket-execution/<RUN>/` is empty.
+- Exit 0 ok, 2 bad arguments (including a `<RUN>` that is not a valid run id or ref name), 3 a named `v<N>` has no ref or a named tree is not in the repo (the caller treats this as "previous version not available"), 4 any other git failure (git's `stderr` is in the JSON).
 
 ## review_urls.py (stage 06)
 

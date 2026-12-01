@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Tests for intake.py, review_urls.py, dev_server.py, write_record.py and extra_lint.py. Run: python3 tools/test_tools.py"""
+"""Tests for intake.py, review_urls.py, dev_server.py, write_record.py, extra_lint.py and version_snapshot.py. Run: python3 tools/test_tools.py"""
 
 import argparse
 import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -380,6 +381,21 @@ class DevServerTests(unittest.TestCase):
             self.assertEqual((res.returncode, data["stopped"]), (0, False))
             self.assertFalse(state.exists())
 
+    def test_dev_artifacts_listed_next_to_state_and_kept_after_down(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            listed = Path(tmp, "dev-artifacts.txt")
+            listed.write_text("code/AGENTS.md\n")
+            code, data, _, _ = UpStartTests().up(tmp, [FakeProc([None])], ["ready\n"],
+                                                 after={"?? code/AGENTS.md", "?? code/next-env.d.ts"})
+            self.assertEqual((code, data["devArtifacts"]), (0, ["code/AGENTS.md", "code/next-env.d.ts"]))
+            self.assertEqual(listed.read_text(), "code/AGENTS.md\ncode/next-env.d.ts\n")
+            args = argparse.Namespace(state=str(Path(tmp, "s.json")))
+            with mock.patch.object(dev_server.os, "killpg"), contextlib.redirect_stdout(io.StringIO()), \
+                    self.assertRaises(SystemExit):
+                dev_server.cmd_down(args)
+            self.assertFalse(Path(tmp, "s.json").exists())
+            self.assertEqual(listed.read_text(), "code/AGENTS.md\ncode/next-env.d.ts\n")
+
 
 class PortFreeTests(unittest.TestCase):
     def test_sets_reuseaddr_before_bind(self):
@@ -455,7 +471,7 @@ class UpStartTests(unittest.TestCase):
     NUDGE = ("Next.js 16.4.3\n"
              "A newer version is available. To upgrade, run: next upgrade --agent=security\n")
 
-    def up(self, tmp, procs, log_texts, *, status=200, timeout=300, port=3000):
+    def up(self, tmp, procs, log_texts, *, status=200, timeout=300, port=3000, after=()):
         """Run cmd_up for a fresh start. procs[i] is the FakeProc of start i; log_texts[i] is what that
         start writes to the log. Returns (exit code, json, sleeps, number of starts)."""
         Path(tmp, "package.json").write_text("{}")
@@ -476,7 +492,7 @@ class UpStartTests(unittest.TestCase):
         with mock.patch.object(dev_server, "split", return_value=([], [])), \
                 mock.patch.object(dev_server, "listening_ports", return_value=set()), \
                 mock.patch.object(dev_server, "port_free", return_value=True), \
-                mock.patch.object(dev_server, "porcelain", return_value=set()), \
+                mock.patch.object(dev_server, "porcelain", side_effect=[set(), set(after)]), \
                 mock.patch.object(dev_server, "schema_dirty", return_value=None), \
                 mock.patch.object(dev_server, "listener_pid", return_value=777), \
                 mock.patch.object(dev_server, "http_status", return_value=status), \
@@ -896,6 +912,213 @@ class ExtraLintTests(unittest.TestCase):
         for base in ("refs/heads/dev", self.git("rev-parse", "dev"), "origin/dev"):
             self.assertEqual(self.lint("--enable", "hex", base=base), want, base)
 
+
+class VersionSnapshotTests(unittest.TestCase):
+    RUN = "ABC-1"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.repo = Path(self.tmp, "repo")
+        self.repo.mkdir()
+        make_repo(self.repo)
+        self.git("config", "user.email", "t@t")
+        self.git("config", "user.name", "t")
+        self.run_dir = Path(self.tmp, "runs", self.RUN)
+        self.run_dir.mkdir(parents=True)
+
+    def git(self, *a):
+        return subprocess.run(["git", "-C", self.repo, *a], check=True, capture_output=True, text=True).stdout.strip()
+
+    def snap(self, command, *extra, run=None, wt=None):
+        res = subprocess.run(
+            [sys.executable, str(HERE / "version_snapshot.py"), command, "--work-tree", str(wt or self.repo),
+             "--run", run or self.RUN, "--run-dir", str(self.run_dir), *map(str, extra)],
+            capture_output=True, text=True)
+        return res.returncode, json.loads(res.stdout)
+
+    def take(self, *extra):
+        code, data = self.snap("take", *extra)
+        self.assertEqual(code, 0, data)
+        return data
+
+    def tree_files(self, tree):
+        return self.git("ls-tree", "-r", "--name-only", "-z", tree).split("\0")
+
+    def write(self, rel, text="x\n"):
+        p = Path(self.repo, rel)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+
+    def fake(self, rel, text):
+        p = Path(self.run_dir, rel)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+
+    def test_same_content_twice_is_one_version(self):
+        self.write("code/app/New.js")
+        first, second = self.take("--record"), self.take("--record")
+        self.assertEqual((first["version"], first["new"]), ("v1", True))
+        self.assertEqual((second["version"], second["new"], second["tree"]), ("v1", False, first["tree"]))
+        self.assertTrue(second["equalsLatest"])
+        self.assertEqual(self.git("for-each-ref", "--format=%(refname)", "refs/ticket-execution/"),
+                         "refs/ticket-execution/ABC-1/v1")
+
+    def test_untracked_included_and_ignored_excluded(self):
+        self.write(".gitignore", "secret.txt\n")
+        self.write("code/app/New.js")
+        self.write("secret.txt")
+        files = self.tree_files(self.take()["tree"])
+        self.assertIn("code/app/New.js", files)
+        self.assertNotIn("secret.txt", files)
+
+    def test_user_index_status_stash_and_branch_unchanged(self):
+        self.write("code/app/layout.js", "changed\n")
+        self.git("add", "code/app/layout.js")
+        self.write("code/app/New.js")
+        before = (self.git("ls-files", "-s"), self.git("status", "--porcelain"), self.git("stash", "list"),
+                  self.git("rev-parse", "HEAD"))
+        self.take("--record")
+        after = (self.git("ls-files", "-s"), self.git("status", "--porcelain"), self.git("stash", "list"),
+                 self.git("rev-parse", "HEAD"))
+        self.assertEqual(before, after)
+
+    def test_diff_between_two_versions_is_exact(self):
+        self.take("--record")
+        self.write("code/app/layout.js", "changed\n")
+        self.write("code/app/New.js")
+        self.assertEqual(self.take("--record")["version"], "v2")
+        code, data = self.snap("diff", "--from", "v1", "--to", "v2")
+        self.assertEqual((code, data["files"]), (0, ["code/app/New.js", "code/app/layout.js"]))
+        tree1 = self.snap("list")[1]["versions"][0]["tree"]
+        code, data = self.snap("diff", "--from-tree", tree1, "--to", "worktree")
+        self.assertEqual((code, data["files"]), (0, ["code/app/New.js", "code/app/layout.js"]))
+
+    def test_new_agents_md_after_record_gives_same_tree(self):
+        first = self.take("--record")
+        self.write("code/AGENTS.md")
+        second = self.take("--record")
+        self.assertEqual((second["tree"], second["new"]), (first["tree"], False))
+
+    def test_dev_server_artifact_excluded_only_when_listed(self):
+        self.write("code/next-env.d.ts")
+        self.assertIn("code/next-env.d.ts", self.tree_files(self.take()["tree"]))
+        self.fake("05-verify/dev-server.json", json.dumps({"devArtifacts": ["code/next-env.d.ts"]}))
+        data = self.take()
+        self.assertNotIn("code/next-env.d.ts", self.tree_files(data["tree"]))
+        self.assertIn(":(literal,top)code/next-env.d.ts", data["excluded"])
+
+    def test_tracked_excluded_file_keeps_head_blob(self):
+        self.write("code/.env.example", "A=1\n")
+        self.git("add", "code/.env.example")
+        self.git("commit", "-qm", "env")
+        self.write("code/.env.example", "A=2\n")
+        tree = self.take()["tree"]
+        self.assertEqual(self.git("rev-parse", f"{tree}:code/.env.example"),
+                         self.git("rev-parse", "HEAD:code/.env.example"))
+
+    def test_diff_to_worktree_lists_only_non_excluded(self):
+        self.take("--record")
+        self.write("code/app/layout.js", "changed\n")
+        self.write("code/AGENTS.md")
+        self.write("code/sub/a.log")
+        self.write("code/.next/x")
+        code, data = self.snap("diff", "--from", "v1", "--to", "worktree")
+        self.assertEqual((code, data["files"]), (0, ["code/app/layout.js"]))
+
+    def test_clean_leaves_no_ref(self):
+        self.take("--record")
+        self.write("code/app/New.js")
+        self.take("--record")
+        code, data = self.snap("clean")
+        self.assertEqual((code, data["removed"]), (0, 2))
+        self.assertEqual(self.git("for-each-ref", "refs/ticket-execution/"), "")
+
+    def test_bad_run_exits_2(self):
+        for run in ("../x", "ABC-1.lock", "a b"):
+            code, data = self.snap("take", run=run)
+            self.assertEqual(code, 2, (run, data))
+
+    def test_numbers_never_reused_after_clean(self):
+        self.assertEqual(self.take("--record")["version"], "v1")
+        self.snap("clean")
+        self.fake("04-implement/implement-record.md", "version: 1\n# Implement\n\n- version: v1\n")
+        self.write("code/app/New.js")
+        self.assertEqual(self.take("--record")["version"], "v2")
+
+    def test_numbers_follow_refs_and_records(self):
+        head = self.git("rev-parse", "HEAD")
+        for n in (1, 2, 3):
+            self.git("update-ref", f"refs/ticket-execution/{self.RUN}/v{n}", head)
+        self.write("code/app/New.js")
+        self.assertEqual(self.take("--record")["version"], "v4")
+        self.fake("07-release/release-record.md", "version: 1\n## Earlier releases\n- version: v6 (tree a, commit b)\n")
+        self.fake("05-verify/history/v5-verify-report.md", "version: 1\n- version: v5\n")
+        self.write("code/app/Other.js")
+        self.assertEqual(self.take("--record")["version"], "v7")
+
+    def test_unknown_names_exit_3(self):
+        self.assertEqual(self.snap("take", "--compare-tree", "0" * 40)[0], 3)
+        self.assertEqual(self.snap("diff", "--from", "v9", "--to", "worktree")[0], 3)
+        self.assertEqual(self.snap("diff", "--from-tree", "0" * 40, "--to-tree", "0" * 40)[0], 3)
+
+    def test_compare_tree(self):
+        tree = self.take()["tree"]
+        self.assertTrue(self.take("--compare-tree", tree)["equals"])
+        self.write("code/app/New.js")
+        self.assertFalse(self.take("--compare-tree", tree)["equals"])
+
+    def test_not_a_repo_exits_4(self):
+        plain = Path(self.tmp, "plain")
+        plain.mkdir()
+        code, data = self.snap("take", wt=plain)
+        self.assertEqual(code, 4, data)
+
+    def test_artifact_list_kept_after_state_file_deleted(self):
+        self.write("code/next-env.d.ts")
+        self.fake("05-verify/dev-server.json", json.dumps({"devArtifacts": ["code/next-env.d.ts"]}))
+        self.fake("05-verify/dev-artifacts.txt", "code/next-env.d.ts\n")
+        Path(self.run_dir, "05-verify/dev-server.json").unlink()
+        self.assertNotIn("code/next-env.d.ts", self.tree_files(self.take()["tree"]))
+
+    def test_c_quoted_non_ascii_artifact_excluded(self):
+        self.write("code/שלום.txt")
+        line = subprocess.run(["git", "-C", self.repo, "-c", "core.quotePath=true", "status", "--porcelain"],
+                              capture_output=True, text=True).stdout.splitlines()[0]
+        quoted = line[3:]
+        self.assertTrue(quoted.startswith('"'), quoted)
+        self.assertIn("code/שלום.txt", self.tree_files(self.take()["tree"]))
+        self.fake("05-verify/dev-server.json", json.dumps({"devArtifacts": [quoted]}))
+        self.assertNotIn("code/שלום.txt", self.tree_files(self.take()["tree"]))
+
+    def test_unignored_next_folder_excluded(self):
+        self.write("code/.next/x")
+        self.assertNotIn("code/.next/x", self.tree_files(self.take()["tree"]))
+
+    def test_never_staged_list_matches_git_rules(self):
+        import version_snapshot
+        rules = (HERE.parent / "shared" / "git-rules.md").read_text()
+        section = rules.split("## Never staged", 1)[1].split("\n## ", 1)[0]
+        bullet = [line for line in section.splitlines() if line.startswith("- ")][1]
+        items = set(re.findall(r"`([^`]+)`", bullet))
+        # schema.prisma and CLAUDE.md come through devArtifacts; nextjs-agent-rules is a marker, plan.md a record.
+        covered_elsewhere = {"code/prisma/schema.prisma", "CLAUDE.md", "nextjs-agent-rules", "plan.md"}
+        fixtures = {"code/AGENTS.md": "code/AGENTS.md", "code/.env*": "code/.env.local", ".next/": "code/.next/x"}
+        self.assertEqual(items - covered_elsewhere, set(fixtures))
+        self.assertIn("logs", bullet)
+        paths = [*fixtures.values(), "code/sub/a.log"]
+        for rel in paths:
+            self.write(rel)
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(self.tmp, "index"))}
+        g = lambda *a: subprocess.run(["git", "-C", self.repo, *a], check=True, capture_output=True, text=True,
+                                      env=env).stdout
+        g("read-tree", "HEAD")
+        g("add", "-A")
+        self.assertTrue(set(paths) <= set(g("ls-files").splitlines()))
+        g("reset", "-q", "HEAD", "--", *version_snapshot.NEVER_STAGED)
+        listed = set(g("ls-files").splitlines())
+        for rel in paths:
+            self.assertNotIn(rel, listed)
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

@@ -15,7 +15,8 @@ up      reuses a matching server (and writes the state file for it), or installs
         process group `down` stops).
         It restores prisma/schema.prisma when the file was clean before the start and
         `prisma db pull` rewrote it, unless --keep-schema is given. Files the start
-        created (Next 16 writes AGENTS.md) are listed as devArtifacts.
+        created (Next 16 writes AGENTS.md) are listed as devArtifacts and appended to
+        dev-artifacts.txt next to the state file, which `down` keeps.
 down    stops a server only when the state file says `up` started it.
 
 When the first `npm run dev` exits at once and the log shows Next's first-start nudge (`next upgrade`, AGENTS.md) or
@@ -226,6 +227,16 @@ def reuse_record(state, match, app_root, log):
             "port": match["port"], "appRoot": app_root, "log": log, "reusedAt": time.strftime("%Y-%m-%dT%H:%M:%S")}
 
 
+def keep_artifacts(state, paths):
+    """Append devArtifacts to dev-artifacts.txt next to the state file (no duplicates); `down` keeps it."""
+    listed = state.parent / "dev-artifacts.txt"
+    have = listed.read_text().splitlines() if listed.exists() else []
+    new = [p for p in paths if p not in have]
+    if new:
+        with listed.open("a") as fh:
+            fh.writelines(p + "\n" for p in new)
+
+
 def cmd_status(args):
     matches, others = split(args.app_root)
     out(0, appRoot=os.path.realpath(args.app_root), matches=matches, others=others)
@@ -327,6 +338,7 @@ def cmd_up(args):
     record["devArtifacts"] = dev_artifacts
     record["listenerPid"] = listener_pid(app_root, port)
     state.write_text(json.dumps(record, indent=1))
+    keep_artifacts(state, dev_artifacts)
 
     out(0, reused=False, attempts=attempts, port=port, pid=proc.pid, listenerPid=record["listenerPid"], url=f"http://localhost:{port}{args.path}", httpStatus=status,
         log=log, state=str(state), installed=installed, schema=schema, devArtifacts=dev_artifacts,

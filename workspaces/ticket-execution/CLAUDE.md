@@ -12,7 +12,7 @@ ticket-execution/
 ├── setup/questionnaire.md     (onboarding)
 ├── targets/repos.example.md           (example repo table: one row per repo, with its root and practices)
 ├── shared/                    (git rules, repo rows, run records, tools)
-├── tools/                     (intake.py, dev_server.py, review_urls.py, write_record.py, evidence_html.py, extra_lint.py, tests)
+├── tools/                     (intake.py, dev_server.py, review_urls.py, write_record.py, evidence_html.py, extra_lint.py, version_snapshot.py, tests)
 └── stages/
     ├── 01-intake/       (ticket, images, comments into files; resolve the repo)
     ├── 02-research/     (where it lives, siblings, earlier decisions; read only)
