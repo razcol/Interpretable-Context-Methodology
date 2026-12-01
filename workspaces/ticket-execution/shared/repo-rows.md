@@ -7,7 +7,7 @@ How every stage reads `<data-root>/workspaces/ticket-execution/repos.md`. That t
 | Column | Meaning | Read by |
 |--------|---------|---------|
 | Key | Jira project key. Two rows may share a key (one project, two roots) | 01 |
-| Repo | Short name. The "Lint", "Opted-in rules", "Test logins" and "Notes" sections use it | All |
+| Repo | Short name. The "Lint", "Format", "Opted-in rules", "Test logins" and "Notes" sections use it, never the root folder name | All |
 | Root | Absolute path of the repo's main checkout | 01 |
 | Branch | Branch name pattern | 03 |
 | Work tree | `main tree`, or where the worktree goes | 03, 04 |
@@ -79,6 +79,12 @@ When `git -C <root> rev-parse HEAD` differs from `git -C <root> rev-parse "<base
 ## Lint
 
 The command in the table's "Lint" for the run's repo, from the app folder, on the changed files only. Do not search for another config. A repo whose command is `none` has no lint step: the record's "Lint" says `none for this repo`, and the Lint audit row reads `n/a`.
+
+## Format
+
+The table's "Format" row for the run's repo: `| <repo> | <Files> | <Write> | <Check> |`. Files are the globs the repo's pre-commit hook (lint-staged) formats, relative to the app folder; Write is the command the hook runs, from the app folder; Check is a command that exits 0 only when Write would change nothing. The three values must match what the repo's pre-commit hook runs. `none` means no Format step. Stage 04 runs it (`stages/04-implement/references/work-tree.md` "Format").
+
+04 passes only the changed files that match Files; when none match, the record says `format: no matching files` and the Format audit row passes. A repo with no Format row reads as `none`; the record says `format: no Format row for <repo> (read as none)`.
 
 ## Opted-in rules
 

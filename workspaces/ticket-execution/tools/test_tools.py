@@ -396,6 +396,54 @@ class DevServerTests(unittest.TestCase):
             self.assertFalse(Path(tmp, "s.json").exists())
             self.assertEqual(listed.read_text(), "code/AGENTS.md\ncode/next-env.d.ts\n")
 
+    def install(self, tmp, *, lock=False, modules=False, package=True, npm_exit=0):
+        """Run `dev_server.py install` with a fake `npm` first on PATH that logs its arguments to calls.txt."""
+        app, bin_dir = Path(tmp, "app"), Path(tmp, "bin")
+        app.mkdir()
+        bin_dir.mkdir()
+        if package:
+            Path(app, "package.json").write_text("{}")
+        if lock:
+            Path(app, "package-lock.json").write_text("{}")
+        if modules:
+            Path(app, "node_modules").mkdir()
+        calls = Path(tmp, "calls.txt")
+        npm = Path(bin_dir, "npm")
+        npm.write_text(f'#!/bin/sh\necho "$@" >> "{calls}"\necho "npm output"\nexit {npm_exit}\n')
+        npm.chmod(0o755)
+        env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"}
+        res = subprocess.run([sys.executable, str(HERE / "dev_server.py"), "install", "--app-root", str(app),
+                              "--log", str(Path(tmp, "run", "install.log"))], capture_output=True, text=True, env=env)
+        return res, json.loads(res.stdout), (calls.read_text().splitlines() if calls.exists() else [])
+
+    def test_install_runs_npm_ci_with_lock_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            res, data, calls = self.install(tmp, lock=True)
+            self.assertEqual((res.returncode, data["ok"], data["installed"], calls), (0, True, "npm ci", ["ci"]))
+            self.assertIn("$ npm ci", Path(tmp, "run", "install.log").read_text())
+
+    def test_install_runs_npm_install_without_lock_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            res, data, calls = self.install(tmp)
+            self.assertEqual((res.returncode, data["installed"], calls), (0, "npm install", ["install"]))
+
+    def test_install_with_node_modules_calls_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            res, data, calls = self.install(tmp, lock=True, modules=True)
+            self.assertEqual((res.returncode, data["ok"], data["installed"], calls), (0, True, None, []))
+
+    def test_install_failure_exits_5(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            res, data, calls = self.install(tmp, npm_exit=1)
+            self.assertEqual((res.returncode, data["ok"], calls), (5, False, ["install"]))
+            self.assertIn("npm output", data["tail"])
+            self.assertEqual(data["log"], str(Path(tmp, "run", "install.log")))
+
+    def test_install_without_package_json_exits_2(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            res, data, calls = self.install(tmp, package=False)
+            self.assertEqual((res.returncode, data["ok"], calls), (2, False, []))
+
 
 class PortFreeTests(unittest.TestCase):
     def test_sets_reuseaddr_before_bind(self):
