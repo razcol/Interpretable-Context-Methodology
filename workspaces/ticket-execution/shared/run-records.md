@@ -11,7 +11,7 @@ A run is keyed by its run id `<RUN>` (`<KEY>` for the first unlabeled base, `<KE
 | 04 | `04-implement/` | `implement-record.md` | Branch, work tree path, base commit, files changed, plan deviations, lint |
 | 05 | `05-verify/` | `verify-report.md`, `shots/`, `dev-server.json`, `dev-server.log` | One row per acceptance line with PASS, FAIL or NOT VERIFIED; the server the run started |
 | 06 | `06-handoff/` | `handoff.md` | What you review, where, and on which server |
-| 07 | `07-release/` | `release-record.md` | Commit, push, PR URL |
+| 07 | `07-release/` | `release-record.md` | Status, commit, push, PR URL, waivers |
 
 A change pass (`change <KEY> [on <base>] [as <label>]: ...`) rewrites 04, 05 and 06 for that run; 05 carries rows whose scope did not change, marked with the version they were verified at. The old files are replaced, and `implement-record.md` keeps a "Changes" list with one line per pass. A change pass never touches `03b-baseline/`: baselines persist across retries and change passes, and stage 03b does not run again while `baseline-record.md` exists.
 
@@ -20,7 +20,8 @@ A change pass (`change <KEY> [on <base>] [as <label>]: ...`) rewrites 04, 05 and
 List each `<RUN>` folder under `<runs>/` that has `01-intake/`. Read `run.json` when present to show the label: Jira key, base, and approach label when present (for example `MAIN-4451 (dev, shared-checkbox)`). For each run, a stage is COMPLETE when its main file exists (`intake.md`, `research.md`, `plan.md`, `baseline-record.md`, `implement-record.md`, `verify-report.md`, `handoff.md`, `release-record.md`), otherwise PENDING. Show the waiting state in words:
 
 - `plan.md` and no `implement-record.md`: "04 not started" (an interrupted run, not waiting on you). `baseline-record.md` is optional for this line: a `skipped` baseline counts as COMPLETE, and a missing one on a run that came before stage 03b is not an error.
-- `handoff.md` newer than any `release-record.md`: "06 waiting for your review", followed by the URLs from `handoff.md` and whether the server still answers (`tools/dev_server.py status --app-root <app root>`).
+- `handoff.md` newer than any `release-record.md`: "06 waiting for your review", followed by the URLs from `handoff.md` and whether the server still answers (`tools/dev_server.py status --app-root <app root>`). This wins over the next line, because a re-verify writes a newer `handoff.md` while the record still says checkpoint waiting.
+- Otherwise, a `release-record.md` whose first `- status:` line says `checkpoint waiting (<reason>)`: 07 is PENDING, shown as "07 waiting: <reason>" (`stages/07-release/references/release-steps.md` "release-record.md"). A `release-record.md` with no `- status:` line (an older run) is COMPLETE, as before.
 
 Then the runs that hold a claim now: `python3 ../../_core/data-root/run_claim.py list --ws ticket-execution` from this workspace folder. Each `live` run is "running since <startedAt> (pid <pid>, checkout <checkout>)" with its base/label (when present), ports and work tree; a `stale` one is "stopped without release; the next `start` continues it". A run folder may hold `claim.lock`: it is the claim, not a record, and the data repo never commits it.
 

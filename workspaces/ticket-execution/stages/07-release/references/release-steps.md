@@ -49,14 +49,38 @@ When the PR is skipped, the PR line is "PR skipped: <reason>. Pushed `<branch>` 
 
 On `commit`, the first line says "committed, not pushed" and the PR line is replaced with "`approve <KEY>[ on <base>][ as <label>]` pushes it."
 
+When the waiver gate stops (`../CONTEXT.md` "Process" step 2), the reply is the verdict, then the list as in `## Waivers needed`, then how to answer:
+
+```markdown
+**<KEY> not released: waivers needed.** Nothing was committed.
+W1: <row or question>: <result>
+WA: <rows>: <results>
+Reply `approve <KEY>[ on <base>][ as <label>]: W1: <your words>; WA: <your words>` (or `commit ...`), one text per id.
+```
+
+## Release range and record
+
+Record keep rule: a checkpoint rewrite of `release-record.md` keeps every earlier `- commit:` and `- pushed: no` line and the whole `## Waivers` section, and replaces only `- status:` and the checkpoint section (`## Waivers needed`). The waiver gate's checkpoint writes the record by this rule.
+
+An older `release-record.md` (no `version:` line, no `- status:` line, no `## Waivers`) reads as released, with no waivers given.
+
 ## release-record.md
 
 ```markdown
+version: 1
+
 # <KEY> release
 
+- status: <released | checkpoint waiting (<reason>)>
 - commit: <hash> <subject>
 - files: <list>
 - pushed: <yes, origin/<branch> | no>
 - PR: <link | no PR link for this repo, target <PR target> | not pushed | skipped (base <base ref>: <commit | local branch not on origin | local branch has <n> commits not on origin/<base> | branch created from <short hash>, <m> commits not on origin/<base> | branch point not recorded>)>
 - date: <date time>
+
+## Waivers needed
+<One line per id: `W<n>: <row or question>: <result>`, and `WA: <rows>: <results>`. Or none.>
+
+## Waivers
+<One line per id the user waived: `- waiver: W<n> (v<N>) <row or question>: <the user's words>`, and `- waiver: WA (v<N>) <rows>: <the user's words>`. Or none.>
 ```
