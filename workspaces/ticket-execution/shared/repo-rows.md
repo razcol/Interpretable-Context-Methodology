@@ -36,6 +36,7 @@ Patterns fill in `<id>` (the ticket number), `<kebab>`, `<Sentence>` (from plan 
   A remote `<base ref>`, and a `refs/heads/<base>` that is on `origin` with both counts `0`, keep the PR target and PR link rule below.
 - PR target and PR link: when the run's `<base>` equals the row's Base, the PR target and PR link stay the row's (replacing `<branch>` with the branch name, URL-encoded, except that `/` stays as `/`). When the run's `<base>` is another branch, the PR target is the run's `<base>`, and the link's `dest=` value or compare base is replaced with that branch; a link containing neither form has no URL and stage 07 reports the pushed branch and the run's `<base>` instead. A row whose PR link is `none` has no link: stage 07 reports the pushed branch and its PR target instead.
 - A line under "Notes" for the run's key or repo applies to every stage whose Inputs load "Notes".
+- A Notes line `<repo> re-verify scope: global <globs>; dynamic <globs>` lets stage 05 carry rows whose files did not change (`tools/reverify_scope.py`); no such line means every row re-runs.
 
 ## Base forms
 
@@ -112,5 +113,5 @@ The folder `<data-root>/workspaces/ticket-execution/review-rules/` holds `global
 A repo in the table's "Test logins" has pages behind a login on the local dev server. Stages 05 and 06 sign in with the row's steps file and the secrets file the table names (mode 600, outside every repo). Agents never open, print or copy that file, and never put its values in a prompt, a record or chat; `interact.js --secrets-file` reads it.
 
 - Session `sessionStorage` means the sign-in and the page check run in one tab: one `interact.js --fresh-context` call with the steps file first, then the check (`stages/05-verify/references/verify-steps.md` "Pages behind a login").
-- Form submits: `yes` means the dev backend is a test one and stage 05 may send forms; `no` means every row that sends a form is NOT VERIFIED and the browser stays closed for it; `ask` means the orchestrator asks once before stage 05 and writes the answer into the row. When the answer is `no` and every checklist row sends a form, stage 05 is skipped.
+- Form submits: `yes` means the dev backend is a test one and stage 05 may send forms; `no` means every row that sends a form is NOT VERIFIED and the browser stays closed for it; `ask` means the orchestrator asks once before stage 05 and writes the answer into the row. When the answer is `no` and every checklist row sends a form, stage 05 writes every row NOT VERIFIED without a server.
 - Check that the keys exist with `grep -cE '^(KEY_A|KEY_B)=' <secrets file>`. It prints a count, never the values.

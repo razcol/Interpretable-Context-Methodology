@@ -2,6 +2,24 @@
 
 `<ws>` is the workspace folder `../../../shared/tools.md` names (the brief gives its real path). `B` is `<checkout>/_core/skills/browser-cdp`, the browser-cdp folder of the same checkout (`<ws>/../../_core/skills/browser-cdp`). `R` is `<runs>/<RUN>/05-verify`. `<app>` is the app root from `implement-record.md`.
 
+## Version and scope
+
+Run this first, before any server and before step 0's early return, so every report, also one where every row is NOT VERIFIED, has its `- version:` line. `V` and `A` are the `version_snapshot.py` commands of `../../../shared/tools.md` ("`A`" is `--work-tree <work tree> --run <RUN> --run-dir <runs>/<RUN>`). `<repo>` is the Repo value of the `repos.md` row whose Root is the plan's `root`.
+
+1. Version. When `implement-record.md` has a `- tree:` line, run `V take $A --compare-tree <that tree>`:
+   - `"equals": true`: write `- version: v<M> (tree <id>)` with the record's `- version:` and `- tree:` values.
+   - `"equals": false`: the tree changed after stage 04. Run no row and start nothing. Write the report with `- status: blocked (tree changed after stage 04: <files>)`, where `<files>` is what `V diff $A --from-tree <implement-record.md "tree"> --to worktree` lists, and no rows, then return. The orchestrator's route is in `../../../CLAUDE.md` "Orchestrator".
+   - No `- tree:` line (a record from before versions): skip the compare, run `V take $A --record`, write its `version` and `tree` on the `- version:` line, and run every row (scope `no version recorded`).
+2. Scope. When the previous `verify-report.md` (read it before you replace it) has a `Verified at` column and a `- version: v<N> (tree <id>)` line, run:
+
+   ```bash
+   python3 <ws>/tools/reverify_scope.py $A --from-tree <the previous report's tree> --to-tree <the tree from step 1> \
+     --plan <runs>/<RUN>/03-plan/plan.md --report $R/verify-report.md --repo <repo> \
+     --notes <data-root>/workspaces/ticket-execution/repos.md
+   ```
+
+   Otherwise every row runs (scope `no previous version`), and a non-zero exit runs every row too (scope names the exit). Run the `rerun` and `new` rows at all their widths against the same 03b baseline. Copy each `carried` row from the previous report with its Result and `Verified at` value unchanged; its Evidence starts `carried from <that Verified at value>: no changed file in scope`, followed by the previous evidence. Keep the carried rows' screenshots in `$R/shots/`.
+
 ## Write scope
 
 Everything this stage writes goes under `R` (`<runs>/<RUN>/05-verify/`). Do not write `/tmp/*.json` scratch files: pass JSON inline (`--steps '[...]'`) or keep a temporary file inside `R`. Stage 05 workers do not append to `log/browser-cdp/LOG.md` or any other skill log; the orchestrator owns logs.
@@ -94,10 +112,12 @@ version: 1
 - lint: <result> (an ignored JSON or config file is a no-op, not a failure)
 - sign-ins: <N> (add `(1 retry on <page>)` when a page was retried once)
 - result: <N PASS, N FAIL, N NOT VERIFIED>
+- version: v<M> (tree <id>)
+- scope: <rows re-run, new rows included> re-run, <rows carried> carried (<fullReason, the step 1 or 2 reason, or "scoped">)
 
-| # | Kind | Line | Check | Result | Evidence |
-|---|------|------|-------|--------|----------|
-| 1 | change | <line> | screenshot 1440, 375 | PASS | `shots/row1__1440x900.png` (annotations applied: true), vs baseline `03b-baseline/shots/row1__1440x900.png`: <difference>; matches image-2026...png except <...> |
+| # | Kind | Line | Check | Result | Verified at | Evidence |
+|---|------|------|-------|--------|-------------|----------|
+| 1 | change | <line> | screenshot 1440, 375 | PASS | v<M> | `shots/row1__1440x900.png` (annotations applied: true), vs baseline `03b-baseline/shots/row1__1440x900.png`: <difference>; matches image-2026...png except <...> |
 
 ## Console and page errors
 <New errors per URL, or none.>
@@ -106,4 +126,4 @@ version: 1
 <Each row with the reason and what you can do to check it. Or none.>
 ```
 
-`Kind` is copied from the plan's checklist row (`change` when the plan has no Kind column).
+`Kind` is copied from the plan's checklist row (`change` when the plan has no Kind column). `Verified at` is `v<M>` for every row run in this pass, and the previous value for a carried row. A report with no `Verified at` column (a run from before versions) has no previous version: every row runs.

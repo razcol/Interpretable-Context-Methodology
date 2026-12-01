@@ -13,7 +13,7 @@ A run is keyed by its run id `<RUN>` (`<KEY>` for the first unlabeled base, `<KE
 | 06 | `06-handoff/` | `handoff.md` | What you review, where, and on which server |
 | 07 | `07-release/` | `release-record.md` | Commit, push, PR URL |
 
-A change pass (`change <KEY> [on <base>] [as <label>]: ...`) rewrites 04, 05 and 06 for that run. The old files are replaced, and `implement-record.md` keeps a "Changes" list with one line per pass. A change pass never touches `03b-baseline/`: baselines persist across retries and change passes, and stage 03b does not run again while `baseline-record.md` exists.
+A change pass (`change <KEY> [on <base>] [as <label>]: ...`) rewrites 04, 05 and 06 for that run; 05 carries rows whose scope did not change, marked with the version they were verified at. The old files are replaced, and `implement-record.md` keeps a "Changes" list with one line per pass. A change pass never touches `03b-baseline/`: baselines persist across retries and change passes, and stage 03b does not run again while `baseline-record.md` exists.
 
 ## How `status` works
 

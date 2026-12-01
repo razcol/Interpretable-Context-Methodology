@@ -16,6 +16,7 @@ These questions configure the workspace. Per-run facts (the ticket, and which ro
   - lint: the repo's own lint script or local `eslint` binary, or `none`
   - format files, format write and format check: what the repo's `.husky/pre-commit` / lint-staged runs (globs relative to `code/`, the write command, and the matching check command), or `none`
   - opted-in rules: none (a shared rule applies to a repo only after you list its id)
+  - re-verify scope: none (no Notes line, every row re-runs)
   - test route: `none yet`; login: no "Test logins" row unless you give the login path, the steps and the secret key names (never the values)
 - A key with two roots: write both rows and a line under "Notes" that says which ticket text picks which root.
 

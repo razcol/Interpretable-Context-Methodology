@@ -1168,5 +1168,154 @@ class VersionSnapshotTests(unittest.TestCase):
         for rel in paths:
             self.assertNotIn(rel, listed)
 
+
+class ReverifyScopeTests(unittest.TestCase):
+    """reverify_scope.py on a tiny Next app: /a uses Button (through the @/ alias), /b uses Card."""
+    RUN = "ABC-2"
+    APP = {
+        "code/package.json": '{"dependencies": {"next": "1", "react": "1", "styled-components": "1"}}',
+        "code/tsconfig.json": '{\n "compilerOptions": {\n  "baseUrl": ".", // root\n  "paths": {"@/*": ["app/*"]},\n }\n}',
+        "code/app/layout.tsx": "import './globals.css';\nimport React from 'react';\n",
+        "code/app/globals.css": "body{}\n",
+        "code/app/a/page.tsx": "import Button from '@/components/Button';\nimport Link from 'next/link';\n",
+        "code/app/(group)/b/page.tsx": "import Card from '../../components/Card';\n",
+        "code/app/components/Button.tsx": "import Shared from './Shared';\nimport styled from 'styled-components';\n",
+        "code/app/components/Card.tsx": "export default function Card() { return null; }\n",
+        "code/app/components/Shared.tsx": "export default 1;\n",
+    }
+    PLAN = ("version: 1\n\n# ABC-2 plan\n\n## Acceptance checklist\n| # | Line | Check | Where |\n|---|------|-------|-------|\n"
+            "| 1 | Button shows | screenshot | `/a`, 1440 |\n| 2 | Card shows | screenshot | `/b`, 375 |\n")
+    REPORT = ("version: 1\n\n| # | Kind | Line | Check | Result | Verified at | Evidence |\n"
+              "|---|------|------|-------|--------|-------------|----------|\n"
+              "| 1 | change | Button shows | screenshot | PASS | v1 | x |\n| 2 | change | Card shows | screenshot | PASS | v1 | y |\n")
+    NOTES = "# Repos\n\n## Notes\n\n- web re-verify scope: global `code/app/**/layout.*`; dynamic `code/public/**`\n\n## Lint\n"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.repo = Path(self.tmp, "repo")
+        for name, text in self.APP.items():
+            self.write(name, text)
+        for a in (("init", "-q", "-b", "dev"), ("add", "."), ("commit", "-qm", "base")):
+            self.git(*a)
+        self.run_dir = Path(self.tmp, "runs", self.RUN)
+        self.run_dir.mkdir(parents=True)
+        self.files = {}
+        for name, text in (("plan.md", self.PLAN), ("report.md", self.REPORT), ("repos.md", self.NOTES)):
+            self.files[name] = Path(self.tmp, name)
+            self.files[name].write_text(text)
+        self.take()
+
+    def git(self, *a):
+        return subprocess.run(["git", "-C", self.repo, "-c", "user.email=t@t", "-c", "user.name=t", *a],
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    def write(self, rel, text):
+        p = Path(self.repo, rel)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+
+    def take(self):
+        subprocess.run([sys.executable, str(HERE / "version_snapshot.py"), "take", "--record", "--work-tree",
+                        str(self.repo), "--run", self.RUN, "--run-dir", str(self.run_dir)], check=True,
+                       capture_output=True)
+
+    def scope(self, *extra, frm="v1", to="v2"):
+        self.take()
+        res = subprocess.run(
+            [sys.executable, str(HERE / "reverify_scope.py"), "--work-tree", str(self.repo), "--run", self.RUN,
+             "--run-dir", str(self.run_dir), "--from", frm, "--to", to, "--plan", str(self.files["plan.md"]),
+             "--report", str(self.files["report.md"]), "--repo", "web", "--notes", str(self.files["repos.md"]),
+             *extra], capture_output=True, text=True)
+        data = json.loads(res.stdout)
+        self.assertEqual(res.returncode, 0, data)
+        return data
+
+    def assert_all(self, data, reason):
+        self.assertEqual((data["rerun"], data["carried"]), ([1, 2], []))
+        self.assertIn(reason, data["fullReason"])
+
+    # Both branches (fail-safe paths)
+
+    def test_no_notes_line_reruns_all(self):
+        self.files["repos.md"].write_text("## Notes\n\n- web lint: none\n")
+        self.write("code/app/components/Card.tsx", "export default 2;\n")
+        self.assert_all(self.scope(), "re-verify scope")
+
+    def test_package_json_change_reruns_all(self):
+        self.write("code/package.json", '{"dependencies": {"next": "2", "react": "1", "styled-components": "1"}}')
+        self.assert_all(self.scope(), "package or lock file")
+
+    def test_excluded_dev_artifact_is_not_a_change(self):
+        self.write("code/AGENTS.md", "next rules\n")
+        Path(self.run_dir, "05-verify").mkdir()
+        Path(self.run_dir, "05-verify", "dev-artifacts.txt").write_text("code/app/generated.ts\n")
+        self.write("code/app/generated.ts", "import x from 'nowhere';\n")
+        data = self.scope(to="worktree")
+        self.assertEqual((data["files"], data["rerun"], data["fullReason"]), ([], [], None))
+        self.assertEqual(data["carried"], [{"row": 1, "from": "v1"}, {"row": 2, "from": "v1"}])
+
+    def test_new_row_is_always_run(self):
+        self.files["plan.md"].write_text(self.PLAN + "| 3 | Both | screenshot | `/a`, `/b` |\n")
+        self.write("code/package.json", '{"dependencies": {"next": "2"}}')
+        self.assertEqual(self.scope()["new"], [3])
+        self.files["repos.md"].write_text(self.NOTES)
+        self.git("checkout", "-q", "--", "code/package.json")
+        data = self.scope(frm="v1", to="worktree")
+        self.assertEqual((data["new"], data["rerun"], data["fullReason"]), ([3], [], None))
+
+    def test_previous_version_not_available(self):
+        self.write("code/app/components/Card.tsx", "export default 2;\n")
+        self.assert_all(self.scope(frm="v9"), "previous version not available")
+
+    def test_report_without_verified_at_reruns_all(self):
+        self.files["report.md"].write_text(self.REPORT.replace(" Verified at |", " Seen |"))
+        self.write("code/app/components/Card.tsx", "export default 2;\n")
+        self.assert_all(self.scope(), "no Verified at column")
+
+    def test_global_glob_reruns_all(self):
+        self.write("code/app/layout.tsx", "import './globals.css';\n// changed\n")
+        self.assert_all(self.scope(), "global glob")
+
+    # Proven branch (import closure)
+
+    def test_component_of_one_route_reruns_only_that_route(self):
+        self.write("code/app/components/Shared.tsx", "export default 2;\n")
+        data = self.scope()
+        self.assertEqual((data["rerun"], data["carried"], data["fullReason"]), ([1], [{"row": 2, "from": "v1"}], None))
+        self.assertEqual(data["files"], ["code/app/components/Shared.tsx"])
+
+    def test_carried_row_keeps_its_older_verified_at(self):
+        self.files["report.md"].write_text(self.REPORT.replace("| PASS | v1 | y |", "| PASS | v0 | y |"))
+        self.write("code/app/components/Button.tsx", "export default 3;\n")
+        self.assertEqual(self.scope()["carried"], [{"row": 2, "from": "v0"}])
+
+    def test_row_that_did_not_pass_is_not_carried(self):
+        self.files["report.md"].write_text(self.REPORT.replace("| PASS | v1 | y |", "| NOT VERIFIED | v1 | y |"))
+        self.write("code/app/components/Button.tsx", "export default 3;\n")
+        self.assertEqual((self.scope()["rerun"]), [1, 2])
+
+    def test_unresolvable_import_reruns_all(self):
+        self.write("code/app/components/Card.tsx", "import Gone from './Gone';\n")
+        self.assert_all(self.scope(), "does not resolve")
+
+    def test_non_literal_dynamic_import_reruns_all(self):
+        self.write("code/app/components/Card.tsx", "const C = (n) => import(`./${n}`);\n")
+        self.assert_all(self.scope(), "non-literal")
+
+    def test_url_with_no_route_reruns_all(self):
+        self.files["plan.md"].write_text(self.PLAN.replace("`/b`", "`/missing`"))
+        self.write("code/app/components/Button.tsx", "export default 3;\n")
+        self.assert_all(self.scope(), "maps to 0 routes")
+
+    def test_login_route_closure_is_in_every_row(self):
+        self.write("code/app/(auth)/login/page.tsx", "import Shared from '@/components/Shared';\n")
+        self.take()
+        self.files["repos.md"].write_text(self.NOTES + "\n## Test logins\n\n| Repo | Login path | Steps file |\n"
+                                          "|------|-----------|------------|\n| web | /login | x.json |\n")
+        self.write("code/app/components/Shared.tsx", "export default 2;\n")
+        self.assertEqual(self.scope(frm="v2", to="v3")["rerun"], [1, 2])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

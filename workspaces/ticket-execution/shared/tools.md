@@ -1,6 +1,6 @@
 # Tools
 
-Seven scripts in `tools/`, plus the shared run claim helper `_core/data-root/run_claim.py` ("run_claim.py" below). Python 3 standard library only. Each prints one JSON object. `<ws>` is this workspace folder in the ai-system checkout the run is in, `<checkout>/workspaces/ticket-execution`. `<checkout>` is the path `python3 ../../_core/data-root/data_root.py checkout` prints from the workspace folder; the brief gives both as real paths (`CLAUDE.md`). Never type another checkout's path. Tests: `python3 <ws>/tools/test_tools.py`.
+Eight scripts in `tools/`, plus the shared run claim helper `_core/data-root/run_claim.py` ("run_claim.py" below). Python 3 standard library only. Each prints one JSON object. `<ws>` is this workspace folder in the ai-system checkout the run is in, `<checkout>/workspaces/ticket-execution`. `<checkout>` is the path `python3 ../../_core/data-root/data_root.py checkout` prints from the workspace folder; the brief gives both as real paths (`CLAUDE.md`). Never type another checkout's path. Tests: `python3 <ws>/tools/test_tools.py`.
 
 ## Permissions
 
@@ -17,6 +17,7 @@ The chat is often rooted in the app repo, so the records, the browser and the ot
 | `write_record.py` | `all` (it writes outside the app-repo sandbox) |
 | `run_claim.py` (every command) | `all` (it writes claims and commits in the data root) |
 | `version_snapshot.py` (every command) | `all` (it writes refs in a root outside the chat's folder) |
+| `reverify_scope.py` | `all` (it runs `version_snapshot.py diff` in a root outside the chat's folder) |
 | wp-graphql `python3 scripts/wp_graphql.py` (every command, run from the skill folder) | `all` |
 
 `git status`, `git diff` and reads need none. `dev_server.py status` needs `all`: a sandboxed status reports "not answering" when the server is up. Never restart on that result.
@@ -111,6 +112,20 @@ V clean $A                                                                     #
 - Exclusion list (every `take` and `diff`; the rule's home is `shared/git-rules.md` "Never staged"): the dev-server paths of that section's second bullet (`code/AGENTS.md`, `code/.env*`, `.next/`, logs), every `devArtifacts` entry of `03b-baseline/dev-server.json` and `05-verify/dev-server.json`, every line of `03b-baseline/dev-artifacts.txt` and `05-verify/dev-artifacts.txt` in the run folder, and every `--exclude`. An excluded tracked file keeps `HEAD`'s content; an excluded untracked file is left out. `diff` never lists an excluded path.
 - `clean` prints `removed`; afterwards `git for-each-ref refs/ticket-execution/<RUN>/` is empty.
 - Exit 0 ok, 2 bad arguments (including a `<RUN>` that is not a valid run id or ref name), 3 a named `v<N>` has no ref or a named tree is not in the repo (the caller treats this as "previous version not available"), 4 any other git failure (git's `stderr` is in the JSON).
+
+## reverify_scope.py (stage 05)
+
+```bash
+python3 <ws>/tools/reverify_scope.py $A (--from v<N> | --from-tree <tree id>) (--to v<M>|HEAD|worktree | --to-tree <tree id>) \
+  --plan <runs>/<RUN>/03-plan/plan.md --report <previous verify-report.md> --repo <repo> --notes <data-root>/workspaces/ticket-execution/repos.md
+```
+
+- `$A` as in "version_snapshot.py". Stage 05 passes `--from-tree` (the previous report's `- version:` tree) and `--to-tree` (`implement-record.md` "tree"; `stages/05-verify/references/verify-steps.md` "Version and scope"). Changed files come from `version_snapshot.py diff` with the same exclusion list.
+- The scope comes from the repo's Notes line `- <repo> re-verify scope: global <globs>; dynamic <globs>` (`<repo>` is the table's Repo value; globs are repo-root relative as `git diff --name-only` prints them, comma-separated, `none` for an empty list; `**/`, `*` and `{a,b}` as in "extra_lint.py").
+- Prints `rerun` and `new` (row numbers), `carried` (`{"row", "from"}`, `from` being the previous row's `Verified at` value, not always `v<N>`), `fullReason` (`null` when scoped), and `files` (the changed files). Each checklist row is in one list: `new` when the previous report has no row with its number (always run); `carried` when that row passed, has a `Verified at` value, and no changed file is in its scope; else `rerun`.
+- `fullReason` puts every row that is not `new` in `rerun`: no Notes line; a previous report with no `Verified at` column; `diff` exit 3 (`previous version not available`); a changed package or lock file, or a file matching a global or dynamic glob; or a closure it cannot prove (no app router folder, a pages router, a URL that maps to no route or to more than one, an import that does not resolve, `import()` or `require()` of a non-literal, an unreadable tsconfig or jsconfig).
+- A row's scope is the import closure, read from the `--to` tree, of every URL in its plan "Where" cell, plus the "Test logins" login path when the repo has a row there. Seeds: the app router page, every layout, template, loading, error, not-found, global-error and default file on its folder path (route groups included), and the app root's middleware, proxy and instrumentation files. Imports resolve relative, then by tsconfig or jsconfig `paths`, then `baseUrl`; a package in `package.json`, a Node built-in, `next`, `react`, `react-dom` and `server-only` are external.
+- Exit 0 ok (a full re-run is still 0), 2 bad arguments (a missing file, a plan with no "Acceptance checklist" table, a bad `<RUN>`), 4 a git failure.
 
 ## review_urls.py (stage 06)
 

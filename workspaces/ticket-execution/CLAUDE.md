@@ -12,7 +12,7 @@ ticket-execution/
 ├── setup/questionnaire.md     (onboarding)
 ├── targets/repos.example.md           (example repo table: one row per repo, with its root and practices)
 ├── shared/                    (git rules, repo rows, run records, tools)
-├── tools/                     (intake.py, dev_server.py, review_urls.py, write_record.py, evidence_html.py, extra_lint.py, version_snapshot.py, tests)
+├── tools/                     (intake.py, dev_server.py, review_urls.py, write_record.py, evidence_html.py, extra_lint.py, version_snapshot.py, reverify_scope.py, tests)
 └── stages/
     ├── 01-intake/       (ticket, images, comments into files; resolve the repo)
     ├── 02-research/     (where it lives, siblings, earlier decisions; read only)
@@ -103,11 +103,11 @@ This check runs before stage 05 on every trigger that reaches it (`start`, `plan
 
 When either fails, ask once in one message (the missing identity, and whether this dev backend may receive form submits), then stop. When the answer comes, write the values into the secrets file (mode 600) and the submit answer into the "Test logins" row, without repeating the values in chat.
 
-When "Form submits" is `no` and every checklist row sends a form, do not spawn 05. Spawn 06 and tell it the checklist cannot be verified on this backend (submit not allowed), so it posts that and does not open a browser. When some rows do not send a form, spawn 05. Stage 03b follows the same rule in its step 0: it skips itself and writes `status: skipped (form submits: no)`.
+When "Form submits" is `no` and every checklist row sends a form, still spawn 05: its step 0 marks every row NOT VERIFIED (submit not allowed), writes the report with its `- version:` line and starts no server or browser; then spawn 06 and tell it, as today, that the checklist cannot be verified on this backend (submit not allowed), so it posts that and does not open a browser. Stage 03b skips itself in its step 0 on the same condition and writes `status: skipped (form submits: no)`.
 
 Order for `start` and for `plan`: the stages in the trigger, in number order, with 03b between 03 and 04. Spawn 03b only when `<runs>/<RUN>/03b-baseline/baseline-record.md` does not exist; `change`, `implement` and every later retry never spawn it, so baselines persist across passes. After 03, do not wait. Questions in `plan.md` already name a default, and stage 04 follows that file as written.
 
-When stage 05 returns FAIL rows caused by the change, spawn 04 once with those rows, then 05 again, then 06 even if a FAIL remains. A checkpoint that asks you to choose (an unknown repo root) stops the run. Report it and wait.
+When stage 05 returns FAIL rows caused by the change, spawn 04 once with those rows, then 05 again, then 06 even if a FAIL remains. When `verify-report.md` says `- status: blocked (tree changed after stage 04: ...)`, spawn 04 once with `record only` (`stages/04-implement/references/work-tree.md` "Record-only pass"), then 05 again; a second such report stops the run: report it and wait. A checkpoint that asks you to choose (an unknown repo root) stops the run. Report it and wait.
 
 Between stages, the skill's progress line, for example `stage 04 → claude-sonnet-5-5-high (mid; base) → <output path>`. The stage 06 subagent posts the handoff message. That is the first full message. Do not spawn 07 until `approve <KEY>` or `commit <KEY>`.
 
@@ -136,7 +136,7 @@ This table is for the subagent of that stage. The orchestrator loads this file a
 | 03 | Its CONTEXT and reference, the key's `intake.md` and `research.md`, `<data-root>/workspaces/ticket-execution/repos.md`, `shared/repo-rows.md`, `shared/git-rules.md`, `shared/tools.md` "Writing records" | Tool internals, later stages |
 | 03b | Its CONTEXT and reference, the key's `plan.md` and `intake.md`, `shared/git-rules.md`, `shared/tools.md`, `stages/04-implement/references/work-tree.md`, `stages/05-verify/references/verify-steps.md` "Run ports and browser" and "Pages behind a login", `<data-root>/workspaces/ticket-execution/repos.md` "Test logins" and "Notes", `shared/repo-rows.md` "Test logins", the browser-cdp SKILL sections named | Stage 01 and 02 references, stage 05 to 07 records, the secrets file |
 | 04 | Its CONTEXT and reference, the key's `plan.md`, `intake.md` "Acceptance", `research.md`, this run's earlier `implement-record.md` "branch" and "tree" and `baseline-record.md` "branch", `shared/git-rules.md`, `<data-root>/workspaces/ticket-execution/repos.md` "Lint", "Format", "Notes" and "Opted-in rules", `shared/repo-rows.md`, `shared/tools.md` "Writing records", "extra_lint.py", "dev_server.py" and "version_snapshot.py", `<data-root>/workspaces/ticket-execution/review-rules/` `global.lint.json` and `<repo>.lint.json` | Stage 05 to 07 files |
-| 05 | Its CONTEXT and reference, the key's `plan.md` and `implement-record.md`, `shared/tools.md`, `<data-root>/workspaces/ticket-execution/repos.md` "Test logins" and "Notes", `shared/repo-rows.md` "Test logins", the browser-cdp SKILL sections named | Stage 01 and 02 references, the secrets file |
+| 05 | Its CONTEXT and reference, the key's `plan.md` and `implement-record.md`, this run's previous `verify-report.md`, `shared/tools.md`, `<data-root>/workspaces/ticket-execution/repos.md` the root's row, "Test logins" and "Notes", `shared/repo-rows.md` "Test logins", the browser-cdp SKILL sections named | Stage 01 and 02 references, the secrets file |
 | 06 | Its CONTEXT and reference, the key's 03 to 05 records (including `baseline-record.md` "branch"), `shared/tools.md`, `<data-root>/workspaces/ticket-execution/repos.md`, `shared/repo-rows.md`, the browser-cdp SKILL sections named | Stage 01 and 02 files, the secrets file |
 | 07 | Its CONTEXT and reference, the key's `handoff.md`, `plan.md` "Change", "base" and "base ref", `implement-record.md` "branch" and "Comments kept", `baseline-record.md` "branch", `shared/git-rules.md`, `<data-root>/workspaces/ticket-execution/repos.md` the root's row and "Notes", `shared/repo-rows.md` | Everything else |
 
