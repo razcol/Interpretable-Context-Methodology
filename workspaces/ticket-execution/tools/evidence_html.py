@@ -10,6 +10,13 @@ Reads from the run folder:
   05-verify/shots/**        verification screenshots, the Annotated After (png, jpg, jpeg, webp, gif)
   05-verify/verify-report.md  checklist rows (PASS, FAIL, NOT VERIFIED), when present
 
+Checklist counts come only from markdown tables whose header has a "#" and a
+"Result" column, by the first status word of the Result cell; list items and prose
+never count. Tables before the first heading that contains "supplementary", "mock"
+or "pass 2" are the primary pass; each such heading starts a later pass with its own
+counts. The report's first "- result:" line is parsed too, and the page says so when
+it disagrees with the primary table counts.
+
 Only real images are embedded: the extension must be an image type, the first bytes
 must match that type, the file must resolve inside the run folder, and it must be
 under 15 MB. Anything else is counted under "skipped".
@@ -30,7 +37,11 @@ screenshot (ticket vs verified); leftovers get a card of their own.
 Prints one JSON object:
   {"ok": true, "html": "<linux path>", "wslPath": "\\\\wsl.localhost\\<distro>\\<path>",
    "beforeCount": N (ticket images), "afterCount": M (verified shots),
-   "baselineCount": B (baseline shots), "skipped": K, "checklist": {...}}
+   "baselineCount": B (baseline shots), "skipped": K,
+   "checklist": {"pass", "fail", "notVerified" (primary table counts),
+                 "reported": {"pass", "fail", "notVerified", "passMock", "failMock"} or null,
+                 "laterPasses": [{"heading", "pass", "fail", "notVerified", "rows"}],
+                 "disagree": true when reported differs from the primary counts}}
 Exit codes: 0 done, 2 the run folder is missing or the file cannot be written.
 """
 
@@ -124,33 +135,126 @@ def normalize_status(word):
     return "PASS" if word.startswith("PASS") else "FAIL"
 
 
-def parse_checklist(report_path):
-    """Rows of verify-report.md that carry a status word.
+LATER_PASS_RE = re.compile(r"supplementary|mock|pass 2", re.I)
+HEADING_RE = re.compile(r"#{1,6}\s+(.*?)\s*#*\s*$")
+STATUS_KEYS = {"PASS": "pass", "FAIL": "fail", "NOT VERIFIED": "notVerified"}
 
-    Returns (rows, counts). A row is {"status", "text"}; a table row or list item
-    whose text holds PASS, FAIL or NOT VERIFIED counts once, by its first status word.
+
+def _cells(line):
+    return [c.strip() for c in line.strip().strip("|").split("|")]
+
+
+def _column(header, name):
+    names = [c.replace("*", "").replace("`", "").strip().lower() for c in header]
+    return names.index(name) if name in names else None
+
+
+def _scan(report_path):
+    """(primary rows, later passes) of a verify-report.md.
+
+    Status is read only from markdown tables whose header row has a "#" column and
+    a "Result" column, by the first status word of the Result cell. List items and
+    prose never count. Tables before the first later-pass heading (a heading that
+    contains "supplementary", "mock" or "pass 2") are the primary pass; a table after
+    it belongs to the most recent later-pass heading above it.
     """
-    rows = []
-    counts = {"pass": 0, "fail": 0, "notVerified": 0}
+    primary, passes = [], []
     path = Path(report_path)
     if not path.is_file():
-        return rows, counts
-    keys = {"PASS": "pass", "FAIL": "fail", "NOT VERIFIED": "notVerified"}
+        return primary, passes
+    current = primary
+    header = result_col = None
+    in_fence = False
     for raw in path.read_text(errors="replace").splitlines():
         line = raw.strip()
-        if not line or re.fullmatch(r"[|\s:-]+", line):
+        if line.startswith("```") or line.startswith("~~~"):
+            in_fence = not in_fence
+            header = None
             continue
-        if not (line.startswith("|") or re.match(r"([-*+]|\d+[.)])\s", line)):
+        if in_fence:
             continue
-        m = STATUS_RE.search(line)
+        if not line.startswith("|"):
+            header = None
+            m = HEADING_RE.fullmatch(line)
+            if m and LATER_PASS_RE.search(m.group(1)):
+                passes.append({"heading": m.group(1), "rows": []})
+                current = passes[-1]["rows"]
+            continue
+        if header is None:
+            header = _cells(line)
+            result_col = _column(header, "result") if _column(header, "#") is not None else None
+            continue
+        if result_col is None or re.fullmatch(r"[|\s:-]+", line):
+            continue
+        cells = _cells(line)
+        m = STATUS_RE.search(cells[result_col]) if result_col < len(cells) else None
         if not m:
             continue
-        status = normalize_status(m.group(1))
-        text = line.strip("|").replace("|", " · ")
-        text = re.sub(r"^([-*+]|\d+[.)])\s+", "", text).replace("**", "").replace("`", "").strip()
-        rows.append({"status": status, "text": re.sub(r"\s+", " ", text)})
-        counts[keys[status]] += 1
-    return rows, counts
+        text = " · ".join(cells).replace("**", "").replace("`", "")
+        current.append({"status": normalize_status(m.group(1)), "text": re.sub(r"\s+", " ", text).strip()})
+    return primary, passes
+
+
+def count_rows(rows):
+    counts = {"pass": 0, "fail": 0, "notVerified": 0}
+    for r in rows:
+        counts[STATUS_KEYS[r["status"]]] += 1
+    return counts
+
+
+def parse_checklist(report_path):
+    """Primary-pass rows of verify-report.md and their counts.
+
+    Returns (rows, counts). A row is {"status", "text"}; see _scan for which rows count.
+    """
+    rows, _ = _scan(report_path)
+    return rows, count_rows(rows)
+
+
+def first_count(pattern, text):
+    m = re.search(r"\b(\d+) " + pattern, text)
+    return int(m.group(1)) if m else 0
+
+
+def parse_result_line(report_path):
+    """Counts the report's first "- result:" line states, or None when it has none.
+
+    The line splits at the first "pass below" (any case): the head gives pass,
+    passMock, fail and notVerified, the tail adds passMock and gives failMock. Only
+    the first match of each label counts; later matches are prose.
+    """
+    path = Path(report_path)
+    if not path.is_file():
+        return None
+    line = next((l.strip() for l in path.read_text(errors="replace").splitlines()
+                 if l.strip().startswith("- result:")), None)
+    if line is None:
+        return None
+    parts = re.split(r"pass below", line[len("- result:"):], maxsplit=1, flags=re.I)
+    head, tail = parts[0], parts[1] if len(parts) > 1 else ""
+    return {
+        "pass": first_count(r"PASS\b(?! \(mock\))", head),
+        "fail": first_count(r"FAIL\b", head),
+        "notVerified": first_count(r"NOT VERIFIED\b", head),
+        "passMock": first_count(r"PASS \(mock\)", head) + first_count(r"PASS \(mock\)", tail),
+        "failMock": first_count(r"FAIL\b", tail),
+    }
+
+
+def report_summary(report_path, counts=None):
+    """{"reported", "laterPasses", "disagree"} for verify-report.md.
+
+    reported is parse_result_line's dict or None. laterPasses lists
+    {heading, pass, fail, notVerified, rows} per later-pass heading. disagree is true
+    when reported is not None and its pass, fail or notVerified differs from the
+    primary table counts (counts, or parse_checklist's when not given).
+    """
+    primary, passes = _scan(report_path)
+    counts = counts or count_rows(primary)
+    reported = parse_result_line(report_path)
+    later = [{"heading": p["heading"], **count_rows(p["rows"]), "rows": p["rows"]} for p in passes]
+    disagree = reported is not None and any(reported[k] != counts[k] for k in STATUS_KEYS.values())
+    return {"reported": reported, "laterPasses": later, "disagree": disagree}
 
 
 def wsl_path(linux_path, distro=None):
@@ -241,7 +345,22 @@ details{margin-top:12px}pre{white-space:pre-wrap;background:#fff;border:1px soli
 """
 
 
-def render(key, before, after, rows, counts, report_text, run_dir, baseline=()):
+def count_line(counts):
+    total = counts["pass"] + counts["fail"] + counts["notVerified"]
+    return (f'{counts["pass"]} of {total} passed, {counts["fail"]} failed, '
+            f'{counts["notVerified"]} not verified.')
+
+
+def row_table(rows):
+    out = ["<table>"]
+    for r in rows:
+        cls = {"PASS": "PASS", "FAIL": "FAIL"}.get(r["status"], "NV")
+        out.append(f'<tr><td class="s {cls}">{html.escape(r["status"])}</td><td>{html.escape(r["text"])}</td></tr>')
+    out.append("</table>")
+    return out
+
+
+def render(key, before, after, rows, counts, report_text, run_dir, baseline=(), summary=None):
     esc = html.escape
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
     if baseline:
@@ -266,16 +385,24 @@ def render(key, before, after, rows, counts, report_text, run_dir, baseline=()):
         else:
             out.append('<p class="meta">No ticket images or verification screenshots were found.</p>')
     out.append("<h2>Checklist</h2>")
+    summary = summary or {}
     if rows:
-        total = counts["pass"] + counts["fail"] + counts["notVerified"]
-        out.append(f'<p>{counts["pass"]} of {total} passed, {counts["fail"]} failed, '
-                   f'{counts["notVerified"]} not verified.</p><table>')
-        for r in rows:
-            cls = {"PASS": "PASS", "FAIL": "FAIL"}.get(r["status"], "NV")
-            out.append(f'<tr><td class="s {cls}">{esc(r["status"])}</td><td>{esc(r["text"])}</td></tr>')
-        out.append("</table>")
+        out.append(f"<p>{count_line(counts)}</p>")
+        out += row_table(rows)
     else:
         out.append('<p class="meta">No checklist rows found (05-verify/verify-report.md missing or without statuses).</p>')
+    if summary.get("disagree"):
+        rep = summary["reported"]
+        out.append(f'<p class="FAIL">The report\'s result line says {rep["pass"]} PASS, {rep["fail"]} FAIL, '
+                   f'{rep["notVerified"]} NOT VERIFIED; the table rows above count '
+                   f'{counts["pass"]} PASS, {counts["fail"]} FAIL, {counts["notVerified"]} NOT VERIFIED.</p>')
+    for later in summary.get("laterPasses", []):
+        out.append(f'<h3>{esc(later["heading"])}</h3>')
+        if later["rows"]:
+            out.append(f"<p>{count_line(later)}</p>")
+            out += row_table(later["rows"])
+        else:
+            out.append('<p class="meta">No checklist rows in this pass.</p>')
     if report_text:
         out.append(f"<details><summary>verify-report.md</summary><pre>{esc(report_text)}</pre></details>")
     out.append("</main></body></html>")
@@ -305,10 +432,11 @@ def main(argv=None):
     baseline, skipped_baseline = collect_baseline(run_dir)
     report = run_dir / "05-verify" / "verify-report.md"
     rows, counts = parse_checklist(report)
+    summary = report_summary(report, counts)
     report_text = report.read_text(errors="replace") if report.is_file() else ""
     try:
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(render(key, before, after, rows, counts, report_text, run_dir, baseline),
+        out.write_text(render(key, before, after, rows, counts, report_text, run_dir, baseline, summary),
                        encoding="utf-8")
     except OSError as e:
         fail(f"cannot write {out}: {e}")
@@ -321,7 +449,7 @@ def main(argv=None):
         "afterCount": len(after),
         "baselineCount": len(baseline),
         "skipped": skipped_before + skipped_after + skipped_baseline,
-        "checklist": counts,
+        "checklist": {**counts, **summary},
     }))
 
 

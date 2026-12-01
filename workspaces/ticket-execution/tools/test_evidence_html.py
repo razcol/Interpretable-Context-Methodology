@@ -20,17 +20,120 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
 JPG = b"\xff\xd8\xff\xe0" + b"\x00" * 24
 WEBP = b"RIFF\x00\x00\x00\x00WEBP" + b"\x00" * 16
 
-REPORT = """# Verify report
+HEADER = "| # | Line | Check | Result | Evidence |\n|---|------|-------|--------|----------|\n"
 
-| Row | Check | Result |
-|-----|-------|--------|
-| 1 | Hero title shows | PASS |
-| 2 | Button <b>links</b> | FAIL |
-| 3 | Mobile layout | NOT VERIFIED |
+REPORT = """# ABC-1 verify
 
-- Row 4 looks right: passed
-Some prose with PASS in it is not a row.
+version: 1
+
+- server: http://localhost:3000 from code (started)
+- lint: passed, 0 FAIL in changed files
+- sign-ins: 1
+- result: 2 PASS, 1 FAIL, 1 NOT VERIFIED
+
+""" + HEADER + """| 1 | Hero title shows | screenshot 1440 | PASS | `shots/row1.png` |
+| 2 | Button <b>links</b> | click | FAIL | goes to /404 |
+| 3 | Mobile layout | screenshot 375 | NOT VERIFIED | no device |
+| 4 | Footer | screenshot 1440 | PASS | `shots/row4.png` |
+
+## Console and page errors
+none
+
+## Not verified
+- Row 3: needs a real device. Some prose with PASS in it is not a row.
 """
+
+CONSOLE_REPORT = """# ABC-1 verify
+
+version: 1
+
+- result: 1 PASS, 0 FAIL, 0 NOT VERIFIED
+
+""" + HEADER + """| 1 | Title | screenshot | PASS | ok |
+
+## Console and page errors
+- /deals: TypeError: Failed to parse URL from /api/deals (also before the change)
+"""
+
+NOT_VERIFIED_REPORT = """# ABC-1 verify
+
+- result: 1 PASS, 0 FAIL, 1 NOT VERIFIED
+
+""" + HEADER + """| 1 | Title | screenshot | PASS | ok |
+| 2 | Login flow | click | NOT VERIFIED | no test login |
+
+## Not verified
+- Row 2: NOT VERIFIED, no test login. Check it by signing in.
+- The 375 shot passed by eye but is not a row.
+"""
+
+TWO_PRIMARY_REPORT = """# ABC-1 verify
+
+- result: 2 PASS, 0 FAIL, 1 NOT VERIFIED
+
+## Acceptance checklist
+
+""" + HEADER + """| 1 | A | screenshot | PASS | ok |
+
+## Affected parts
+
+""" + HEADER + """| 2 | B | screenshot | PASS | ok |
+| 3 | C | screenshot | NOT VERIFIED | no data |
+"""
+
+LATER_PASS_REPORT = """# ABC-1 verify
+
+- result: 3 PASS, 0 FAIL, 1 NOT VERIFIED (first pass, real data). Mock pass below: 2 PASS (mock), 0 FAIL
+
+""" + HEADER + """| 1 | A | screenshot | PASS | ok |
+| 2 | B | screenshot | PASS | ok |
+| 3 | C | screenshot | PASS | ok |
+| 4 | D | screenshot | NOT VERIFIED | no data |
+
+## Not verified
+- Row 4: no data.
+
+## Supplementary Pass (temporary mock deals)
+
+### Rows re-checked
+
+| # | Check | Result | Evidence |
+|---|-------|--------|----------|
+| 4 | D with mock data | PASS (mock) | ok |
+| 5 | E with mock data | PASS (mock) | ok |
+
+### Rows still open
+
+""" + HEADER + """| 6 | F | screenshot | NOT VERIFIED | none |
+"""
+
+EXTRA_COLUMN_REPORT = """# ABC-1 verify
+
+- result: 2 PASS, 1 FAIL, 0 NOT VERIFIED
+
+| # | Kind | Line | Check | Override | Result | Evidence |
+|---|------|------|-------|----------|--------|----------|
+| 1 | behaviour | A | click | FAIL text forced | PASS | ok |
+| 2 | look | B | screenshot | none | PASS | ok |
+| 3 | look | C | screenshot | none | FAIL | wrong colour |
+
+| Check | Result |
+|-------|--------|
+| Prisma schema | FAIL |
+"""
+
+DISAGREE_REPORT = """# ABC-1 verify
+
+- result: 3 PASS, 0 FAIL, 0 NOT VERIFIED
+
+""" + HEADER + """| 1 | A | screenshot | PASS | ok |
+| 2 | B | screenshot | FAIL | wrong |
+"""
+
+NSS28_RESULT = ("- result: 3 PASS, 0 FAIL, 4 NOT VERIFIED (first pass, real data). "
+                "Mock pass below: 7 PASS (mock), 0 FAIL")
+NSS9_RESULT = ('- result: 4 PASS, 0 FAIL, 0 NOT VERIFIED (row 4 PASS covers the screenshot half only; '
+               'see "Not verified")')
 
 
 def make_run(tmp, before=(), after=(), report=None, baseline=()):
@@ -77,14 +180,84 @@ class WslPath(unittest.TestCase):
             self.assertEqual(evidence_html.wsl_path("/x/y.html"), "\\\\wsl.localhost\\Debian\\x\\y.html")
 
 
+def write_report(tmp, text):
+    p = Path(tmp, "r.md")
+    p.write_text(text)
+    return p
+
+
 class Checklist(unittest.TestCase):
-    def test_counts_and_rows(self):
+    def parse(self, text):
         with tempfile.TemporaryDirectory() as tmp:
-            p = Path(tmp, "r.md")
-            p.write_text(REPORT)
+            p = write_report(tmp, text)
             rows, counts = evidence_html.parse_checklist(p)
+            summary = evidence_html.report_summary(p)
+        return rows, counts, summary
+
+    def test_counts_and_rows(self):
+        rows, counts, summary = self.parse(REPORT)
         self.assertEqual(counts, {"pass": 2, "fail": 1, "notVerified": 1})
         self.assertEqual([r["status"] for r in rows], ["PASS", "FAIL", "NOT VERIFIED", "PASS"])
+        self.assertEqual(summary["laterPasses"], [])
+        self.assertFalse(summary["disagree"])
+
+    def test_lint_and_result_lines_not_counted(self):
+        rows, counts, summary = self.parse(REPORT)
+        self.assertFalse(any("lint" in r["text"] or "result" in r["text"] for r in rows))
+        self.assertEqual(summary["reported"],
+                         {"pass": 2, "fail": 1, "notVerified": 1, "passMock": 0, "failMock": 0})
+
+    def test_console_error_bullet_not_counted(self):
+        rows, counts, _ = self.parse(CONSOLE_REPORT)
+        self.assertEqual(counts, {"pass": 1, "fail": 0, "notVerified": 0})
+        self.assertEqual(len(rows), 1)
+
+    def test_not_verified_bullets_not_counted(self):
+        _, counts, summary = self.parse(NOT_VERIFIED_REPORT)
+        self.assertEqual(counts, {"pass": 1, "fail": 0, "notVerified": 1})
+        self.assertFalse(summary["disagree"])
+
+    def test_two_primary_tables(self):
+        _, counts, summary = self.parse(TWO_PRIMARY_REPORT)
+        self.assertEqual(counts, {"pass": 2, "fail": 0, "notVerified": 1})
+        self.assertFalse(summary["disagree"])
+
+    def test_later_pass(self):
+        rows, counts, summary = self.parse(LATER_PASS_REPORT)
+        self.assertEqual(counts, {"pass": 3, "fail": 0, "notVerified": 1})
+        self.assertEqual(len(rows), 4)
+        self.assertEqual(len(summary["laterPasses"]), 1)
+        later = summary["laterPasses"][0]
+        self.assertEqual(later["heading"], "Supplementary Pass (temporary mock deals)")
+        self.assertEqual((later["pass"], later["fail"], later["notVerified"]), (2, 0, 1))
+        self.assertEqual([r["status"] for r in later["rows"]], ["PASS", "PASS", "NOT VERIFIED"])
+        self.assertEqual(summary["reported"]["passMock"], 2)
+        self.assertFalse(summary["disagree"])
+
+    def test_extra_columns(self):
+        rows, counts, _ = self.parse(EXTRA_COLUMN_REPORT)
+        self.assertEqual(counts, {"pass": 2, "fail": 1, "notVerified": 0})
+        self.assertEqual([r["status"] for r in rows], ["PASS", "PASS", "FAIL"])
+
+    def test_result_line_disagrees(self):
+        _, counts, summary = self.parse(DISAGREE_REPORT)
+        self.assertEqual(counts, {"pass": 1, "fail": 1, "notVerified": 0})
+        self.assertEqual(summary["reported"]["pass"], 3)
+        self.assertTrue(summary["disagree"])
+
+    def test_nss28_result_line(self):
+        _, _, summary = self.parse(NSS28_RESULT + "\n")
+        self.assertEqual(summary["reported"],
+                         {"pass": 3, "fail": 0, "notVerified": 4, "passMock": 7, "failMock": 0})
+
+    def test_nss9_result_line_first_match_only(self):
+        _, _, summary = self.parse(NSS9_RESULT + "\n")
+        self.assertEqual(summary["reported"]["pass"], 4)
+
+    def test_no_result_line(self):
+        _, _, summary = self.parse("# ABC-1 verify\n\n" + HEADER + "| 1 | A | b | PASS | ok |\n")
+        self.assertIsNone(summary["reported"])
+        self.assertFalse(summary["disagree"])
 
     def test_missing_report(self):
         rows, counts = evidence_html.parse_checklist("/nonexistent/report.md")
@@ -142,6 +315,10 @@ class Cli(unittest.TestCase):
         self.assertIn("Verified only #2", text)
         self.assertIn("ticket.png", text)
         self.assertIn("2 of 4 passed, 1 failed, 1 not verified.", text)
+        self.assertEqual(out["checklist"], {"pass": 2, "fail": 1, "notVerified": 1, "disagree": False,
+                                            "reported": {"pass": 2, "fail": 1, "notVerified": 1,
+                                                         "passMock": 0, "failMock": 0},
+                                            "laterPasses": []})
         self.assertIn("&lt;b&gt;links&lt;/b&gt;", text)
         self.assertNotIn("<b>links</b>", text)
         self.assertIn("Content-Security-Policy", text)
