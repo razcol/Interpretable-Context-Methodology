@@ -26,6 +26,14 @@ Rules that belong to one key or repo. Each adds to the generic rules in `shared/
 |------|---------|
 | <repo name> | `<lint command, for example ./node_modules/.bin/eslint <files>, or none>` |
 
+## Opted-in rules
+
+Rules defined outside a repo's own code apply to a repo only when its row lists their ids (`shared/repo-rows.md` "Opted-in rules"). No row, or `none`, means none apply.
+
+| Repo | Rules |
+|------|-------|
+| <repo name> | <rule ids from shared/repo-rows.md "Opted-in rules", comma-separated, or none> |
+
 ## Test logins
 
 Repos whose pages need a login on the local dev server. Secrets file: `<secrets env file, mode 600, outside every repo>`.

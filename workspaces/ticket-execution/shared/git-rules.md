@@ -33,5 +33,5 @@ Force-push and amend run only when you type those words for that key. Amend mean
 ## Commit and PR
 
 - Subject: the repo's pattern in `<data-root>/workspaces/ticket-execution/repos.md`, one line, what changed for the user.
-- Body: none, unless the plan lists follow-ups.
+- Body: none, unless the plan lists follow-ups or `implement-record.md` lists comments kept, whose reasons form the body (`stages/04-implement/references/work-tree.md` "Code comments").
 - PR URL: the row's PR link (`shared/repo-rows.md`), or none when the row has none or the PR is skipped (`shared/repo-rows.md` "Rules"). You open the PR. The agent never calls the PR service's API and never reads a credential file.

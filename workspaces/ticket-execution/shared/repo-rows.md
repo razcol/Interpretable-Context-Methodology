@@ -1,13 +1,13 @@
 # Repo rows
 
-How every stage reads `<data-root>/workspaces/ticket-execution/repos.md`. That table is your data: one row per repo, with how that repo works. This file holds only the generic rules. A repo's own rules are its row and its lines under "Notes" in the table. When a note and a rule here differ, the note wins for that repo.
+How every stage reads `<data-root>/workspaces/ticket-execution/repos.md`. That table is your data: one row per repo, with how that repo works. This file holds only the generic rules. A repo's own rules are its row and its lines under "Notes" in the table. When a note and a rule here differ, the note wins for that repo. A note never opts a repo in or out of a rule; only "Opted-in rules" does.
 
 ## Columns
 
 | Column | Meaning | Read by |
 |--------|---------|---------|
 | Key | Jira project key. Two rows may share a key (one project, two roots) | 01 |
-| Repo | Short name. The "Lint", "Test logins" and "Notes" sections use it | All |
+| Repo | Short name. The "Lint", "Opted-in rules", "Test logins" and "Notes" sections use it | All |
 | Root | Absolute path of the repo's main checkout | 01 |
 | Branch | Branch name pattern | 03 |
 | Work tree | `main tree`, or where the worktree goes | 03, 04 |
@@ -79,6 +79,23 @@ When `git -C <root> rev-parse HEAD` differs from `git -C <root> rev-parse "<base
 ## Lint
 
 The command in the table's "Lint" for the run's repo, from the app folder, on the changed files only. Do not search for another config. A repo whose command is `none` has no lint step: the record's "Lint" says `none for this repo`, and the Lint audit row reads `n/a`.
+
+## Opted-in rules
+
+A rule defined outside a repo's own code has a rule id and applies to a repo only when that repo's row in the table's `## Opted-in rules` lists the id. A row reads `| <repo name> | <rule id>, <rule id> |`, or `| <repo name> | none |`. `<repo name>` is the table's Repo value (the name `intake.md` "repo" holds), never the root folder name. A missing `## Opted-in rules` table, no row for the repo, or `none` means no rule is opted in. Nothing else opts a repo in: not a line under "Notes", not a rules file under `review-rules/`, not a setup default. A rule whose id is not in the repo's row does not apply to that repo, in any stage.
+
+Each rule id has one home, and ids are unique across homes:
+
+| Rule id | Home |
+|---------|------|
+| `code-comments` | `stages/04-implement/references/work-tree.md` "Code comments" |
+| each `id` in a lint file | `<data-root>/workspaces/ticket-execution/review-rules/global.lint.json` and `review-rules/<repo>.lint.json` |
+| `review-callers`, `review-scope`, `review-reuse`, `review-remote-calls`, `review-a11y` | `../../../_core/skills/code-review/SKILL.md` |
+| `repo-review-rules` | the file `<data-root>/workspaces/ticket-execution/review-rules/<repo>.md` |
+
+An id in a row whose home does not define it, or does not exist, does nothing.
+
+A rule here is a check on the code a change contains. The workflow's own steps (git rules, lint, verify, release) and the repo's own files (`.rovodev/.review-agent.md`, its lint config through "Lint") are not opted-in rules and run for every repo.
 
 ## Test logins
 

@@ -13,6 +13,8 @@ git -C <wt> show --stat --format='%h %s' HEAD
 
 Never `git add -A`, `git add .` or `git commit -a`. A deleted file is staged with `git add -- <path>` like any other.
 
+Body: when `implement-record.md` "Comments kept" lists comments (not `none`), commit with `git -C <wt> commit -m "<subject>" -m "<reasons>"`, one `<file:line>: <reason>` line per kept comment (`../../04-implement/references/work-tree.md` "Code comments"). A record without "Comments kept" (an older run) reads as `none`.
+
 Subject: the repo's pattern from `<data-root>/workspaces/ticket-execution/repos.md`, from plan "Change", one line. A bundle plan makes one commit per key with that key's files.
 
 A pre-commit hook that fails: show its output, fix what the change caused, and run the commit again. Never `--no-verify` unless you type it.

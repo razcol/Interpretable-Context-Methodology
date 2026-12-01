@@ -14,10 +14,10 @@ Make the planned change on the planned branch and work tree. Nothing is staged, 
 | Stage 02 | `<runs>/<RUN>/02-research/research.md` | "Per acceptance line" | Paths and sibling patterns |
 | Stage 04 | `<runs>/<RUN>/04-implement/implement-record.md`, when it exists | "branch" | The branch point kept across passes |
 | Stage 03b | `<runs>/<RUN>/03b-baseline/baseline-record.md`, when it exists | "branch" | The branch point when 03b made the branch |
-| Work tree | `references/work-tree.md` | Full file | Branch and worktree commands, lint, record |
+| Work tree | `references/work-tree.md` | Full file | Branch and worktree commands, lint, code comments, record |
 | Git | `../../shared/git-rules.md` | "Allowed per stage", "Never staged", "Your work comes first" | Limits |
-| Repos | `<data-root>/workspaces/ticket-execution/repos.md` | "Lint" and "Notes" | The lint command for this root |
-| Repo rows | `../../shared/repo-rows.md` | "Lint" | Lint rules, `none` |
+| Repos | `<data-root>/workspaces/ticket-execution/repos.md` | "Lint", "Notes" and "Opted-in rules" | The lint command for this root, the rule ids it opted in to |
+| Repo rows | `../../shared/repo-rows.md` | "Lint", "Opted-in rules" | Lint rules, `none`; how a repo opts in |
 | You | `change <KEY> [on <base>] [as <label>]: <text>` | The text | What to change in a change pass |
 | Records | `../../shared/tools.md` | "Writing records", "run_claim.py" | How to write this stage's record when the chat is rooted in the app repo; the work-tree claim |
 
@@ -34,7 +34,7 @@ Do not read stage 05, 06 or 07 records, contexts or references. This stage's inp
    - a display string that falls back to an error code, for example `ErrorMessage || ErrorCode`, `?? code`, or a code placed in rendered text.
 
    Remove each one, or say in one line why it stays.
-5. Run lint on the changed files with the command in `<data-root>/workspaces/ticket-execution/repos.md` "Lint" (`references/work-tree.md` "Lint"). Fix what the change caused. Do not look for another eslint or prettier config. When a changed file is not JS or TS (a JSON or config file such as `He.json`), `eslint` ignoring it or printing nothing for it is an expected no-op, not a failure: leave it out of the lint count and do not retry with another config.
+5. Run lint on the changed files with the command in `<data-root>/workspaces/ticket-execution/repos.md` "Lint" (`references/work-tree.md` "Lint"). Fix what the change caused. Do not look for another eslint or prettier config. When a changed file is not JS or TS (a JSON or config file such as `He.json`), `eslint` ignoring it or printing nothing for it is an expected no-op, not a failure: leave it out of the lint count and do not retry with another config. When the repo opted in to `code-comments`, follow `references/work-tree.md` "Code comments".
 6. Finish `implement-record.md`. Return its path and each audit row. Do not open stage 05.
 
 ## Audit
@@ -45,6 +45,7 @@ Do not read stage 05, 06 or 07 records, contexts or references. This stage's inp
 | Nothing staged | `git diff --cached --name-only` is empty and no new commit exists on the branch |
 | Branch | The `- branch:` line reads `(created from <base ref> <hash>)` on a branch this run created, or `(existing at <hash>; created from <base ref> <hash>)` with the part copied from this run's earlier `implement-record.md` or `baseline-record.md`, or `(existing at <hash>)` only when neither record has a hash |
 | Your work | Files that were dirty before the run are unchanged |
+| Comments | When code-comments is opted in: no comment added by this run except those under "Comments kept", each with a reason, and every edited team comment that breaks the rule is under "Comments removed"; both lists cover `git diff <base ref>` of the whole branch. Otherwise n/a |
 | No records | No report, summary or plan markdown inside the root |
 | Lint | No new lint errors in changed files. When lint was deferred to 05, the row reads `deferred`, never pass |
 | Change | On a change pass, the record states the goal of the change text in one line and the diff size against the base before and after. When the text says to simplify, reduce or remove, the after diff is smaller, or the record explains why not. A simplify pass names one smaller option considered and rejected. On a simplify, reduce or remove pass, `added surface` lists every new interface field, new helper, and display string falling back to an error code in the branch diff. Each is marked `removed` or `kept: <reason>`, or the line reads `none` |

@@ -10,7 +10,7 @@ After you approve: stage the reviewed files, commit with the key, push the branc
 |--------|--------------|---------------|-----|
 | Stage 06 | `<runs>/<RUN>/06-handoff/handoff.md` | "files", "dev artifacts left out", branch, work tree | What you reviewed |
 | Stage 03 | `<runs>/<RUN>/03-plan/plan.md` | "base", "base ref", "Change" | Diff/PR base and commit subject source |
-| Stage 04 | `<runs>/<RUN>/04-implement/implement-record.md` | "branch" | The branch point for PR skip case 4 |
+| Stage 04 | `<runs>/<RUN>/04-implement/implement-record.md` | "branch", "Comments kept" | The branch point for PR skip case 4; the commit body |
 | Stage 03b | `<runs>/<RUN>/03b-baseline/baseline-record.md`, when it exists | "branch" | The same, when 03b made the branch |
 | Steps | `references/release-steps.md` | Full file | Commands, record |
 | Git | `../../shared/git-rules.md` | "Allowed per stage", "Never staged", "Commit and PR" | Limits, subject, PR URL |

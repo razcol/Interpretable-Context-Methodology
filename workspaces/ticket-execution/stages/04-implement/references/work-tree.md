@@ -52,6 +52,16 @@ Use the command in `<data-root>/workspaces/ticket-execution/repos.md` "Lint" for
 
 When `node_modules` is missing in a fresh worktree, lint runs in stage 05 after the install. Record "lint deferred to 05", and report the Lint audit row as `deferred`, not pass.
 
+## Code comments
+
+Rule id `code-comments`. It applies only when the run's repo lists `code-comments` in `<data-root>/workspaces/ticket-execution/repos.md` "Opted-in rules" (`../../../shared/repo-rows.md` "Opted-in rules"). Otherwise skip this section: the record's `- rules:` line says `none opted in` (or the ids the row lists), and "Comments kept" and "Comments removed" say `none`.
+
+A comment can bias a later agent or make a wrong decision look backed up. So:
+
+- The change adds no comment, except one that explains code that would otherwise be misread at first look (for example logic that looks like a mistake but is not). Each such comment has the same reason in the commit message: list it under `## Comments kept` as `<file:line>: <reason>`, or `none`. Stage 07 copies those reasons into the commit body.
+- Edited team comments: when the change edits a line that a comment already on `<base ref>` sits on or directly above, and that comment breaks this rule, remove the comment. List it under `## Comments removed` as `<file:line>: <first words of the comment>`, or `none`.
+- Both lists cover the whole branch. On every pass, read `git -C <work tree> diff <base ref>` and list every comment the branch adds or removes under this rule, not only this pass's, because a change pass replaces `implement-record.md` (`../../../shared/run-records.md`, change pass).
+
 ## Record
 
 `<runs>/<RUN>/04-implement/implement-record.md`:
@@ -67,6 +77,7 @@ version: 1
 - work tree: <main tree at root | worktree path>
 - app root: <path>/code
 - before: <clean | dirty files that were there before, untouched>
+- rules: <none opted in | the repo's "Opted-in rules" ids>
 
 ## Files changed
 - `<path>`: <one line>
@@ -76,6 +87,12 @@ version: 1
 
 ## Lint
 <command and result, or "deferred to 05">
+
+## Comments kept
+- `<file:line>`: <reason>, or none
+
+## Comments removed
+- `<file:line>`: <first words of the comment>, or none
 
 ## Change
 - goal: <one line from the change text, or "not a change pass">

@@ -7,13 +7,14 @@ Before the questions, run `python3 ../../_core/data-root/data_root.py init` from
 These questions configure the workspace. Per-run facts (the ticket, and which root when a key has two) come with the trigger. The defaults below are already written in the files; setup only changes what you answer differently.
 
 ### Q1: Which repos do your Jira keys work in, and how does each one work?
-- Files: `<data-root>/workspaces/ticket-execution/repos.md` (one row per repo, its "Lint", "Notes" and "Test logins"; when it does not exist, start from `targets/repos.example.md`). Columns: `shared/repo-rows.md` "Columns". Never write a repo's facts into a file of this repo.
-- Type: free text, one block per repo to add or change: `KEY = root`, then any column you want to set (base, PR target, PR link, work tree, lint, test route, login).
+- Files: `<data-root>/workspaces/ticket-execution/repos.md` (one row per repo, its "Lint", "Opted-in rules", "Notes" and "Test logins"; when it does not exist, start from `targets/repos.example.md`). Columns: `shared/repo-rows.md` "Columns". Never write a repo's facts into a file of this repo.
+- Type: free text, one block per repo to add or change: `KEY = root`, then any column you want to set (base, PR target, PR link, work tree, lint, opted-in rules, test route, login).
 - Default: the rows already in the table stay as they are. For a new row, propose each column and show them before writing:
   - branch, commit subject and work tree: from the root's recent `git log` and `git worktree list`
   - base and PR target: the branch `git -C <root> symbolic-ref --short refs/remotes/origin/HEAD` names, without `origin/`
   - PR link: from `git -C <root> remote get-url origin`. Bitbucket `<workspace>/<slug>`: `https://bitbucket.org/<workspace>/<slug>/pull-requests/new?source=<branch>&dest=<PR target>`. GitHub `<owner>/<repo>`: `https://github.com/<owner>/<repo>/compare/<PR target>...<branch>?expand=1`. Any other host, or no remote: `none`. Fill in everything except `<branch>`, which stage 07 fills
   - lint: the repo's own lint script or local `eslint` binary, or `none`
+  - opted-in rules: none (a shared rule applies to a repo only after you list its id)
   - test route: `none yet`; login: no "Test logins" row unless you give the login path, the steps and the secret key names (never the values)
 - A key with two roots: write both rows and a line under "Notes" that says which ticket text picks which root.
 
