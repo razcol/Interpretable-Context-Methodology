@@ -27,7 +27,7 @@ Rejected because the remote moved: stop and show the message. No force push, no 
 
 ## PR link
 
-When the run's `<base>` (from `plan.md`) equals the row's Base, use the row's PR target and PR link with `<branch>` replaced as `../../../shared/repo-rows.md` "Rules" says (URL-encoded; a `/` in the branch stays as `/`). When the run's `<base>` is some other branch, the PR target is `<base>`, and replace the link's `dest=` value or compare base with `<base>`. When the row's PR link is `none`, or when `<base>` differs from the row's Base and the link contains neither `dest=` nor a compare base, there is no link: report the pushed branch and the PR target instead.
+First run the PR skip checks in `<wt>` (`../../../shared/repo-rows.md` "Rules", PR skip: the `rev-parse` and `rev-list --count` commands of its four cases, `<base ref>` from `plan.md` "base ref", the branch point from `implement-record.md`, else `baseline-record.md`). When a case holds, there is no PR target and no PR link: `approve` still pushes, and the reply and the record say `PR skipped` with the reason. Otherwise: when the run's `<base>` (from `plan.md`) equals the row's Base, use the row's PR target and PR link with `<branch>` replaced as `../../../shared/repo-rows.md` "Rules" says (URL-encoded; a `/` in the branch stays as `/`). When the run's `<base>` is some other branch, the PR target is `<base>`, and replace the link's `dest=` value or compare base with `<base>`. When the row's PR link is `none`, or when `<base>` differs from the row's Base and the link contains neither `dest=` nor a compare base, there is no link: report the pushed branch and the PR target instead.
 
 ## Reply
 
@@ -39,6 +39,12 @@ The server is still running on http://localhost:<port>. `stop <KEY>[ on <base>][
 
 When there is no PR link, the PR line is "Pushed `<branch>` to origin. Open the PR into `<PR target>` there."
 
+When the PR is skipped, the PR line is "PR skipped: <reason>. Pushed `<branch>` to origin." The reason, by case:
+1. "the base `<base ref>` is the commit `<short hash>`, so there is no branch on origin to open a PR into"
+2. "the base `<base ref>` is a local branch that is not on origin, so there is no branch on origin to open a PR into"
+3. "the base `<base ref>` is your local `<base>`, which has <n> commits that are not on `origin/<base>`, so a PR into `<base>` would carry them too"
+4. "`<branch>` was created from `<short hash>`, which has <m> commits that are not on `origin/<base>` (your local `<base>` was ahead then), so a PR into `<base>` would carry them too", or, with no recorded branch point, "the commit `<branch>` was created from is not recorded, so 07 cannot rule out local `<base>` commits in a PR"
+
 On `commit`, the first line says "committed, not pushed" and the PR line is replaced with "`approve <KEY>[ on <base>][ as <label>]` pushes it."
 
 ## release-record.md
@@ -49,6 +55,6 @@ On `commit`, the first line says "committed, not pushed" and the PR line is repl
 - commit: <hash> <subject>
 - files: <list>
 - pushed: <yes, origin/<branch> | no>
-- PR: <link | no PR link for this repo, target <PR target> | not pushed>
+- PR: <link | no PR link for this repo, target <PR target> | not pushed | skipped (base <base ref>: <commit | local branch not on origin | local branch has <n> commits not on origin/<base> | branch created from <short hash>, <m> commits not on origin/<base> | branch point not recorded>)>
 - date: <date time>
 ```

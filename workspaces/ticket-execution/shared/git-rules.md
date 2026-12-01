@@ -10,7 +10,7 @@ After stage 06 the run stops for your review of the running app. Only `approve <
 
 | Stage | Allowed | Never |
 |-------|---------|-------|
-| 01 to 03 | Read files, `git log`, `git show`, `git diff`, `git fetch`. Stage 02 may also run the wp-graphql commands named in its rules. Those commands write nothing under the root | Any edit under the root, branch, checkout, worktree |
+| 01 to 03 | Read files, `git log`, `git show`, `git diff`, `git fetch`, and the read-only `git grep`, `git ls-tree`, `git cat-file -e` and `git rev-parse` (`shared/repo-rows.md` "Base forms"). Stage 02 may also run the wp-graphql commands named in its rules. Those commands write nothing under the root | Any edit under the root, branch, checkout, worktree |
 | 04 | `git fetch`, create the branch and work tree named in `plan.md`, edit files | `git add`, `stash`, `commit`, `amend`, `reset`, `rebase`, `push`, PR API calls |
 | 05, 06 | Run lint, the dev server and the browser | Same as 04, and no code edits (a fix is a new stage 04 assignment) |
 | 07 | `git add` of the reviewed files, `commit`, `push -u origin <branch>` | `--force`, `amend`, PR API calls, Jira writes |
@@ -34,4 +34,4 @@ Force-push and amend run only when you type those words for that key. Amend mean
 
 - Subject: the repo's pattern in `<data-root>/workspaces/ticket-execution/repos.md`, one line, what changed for the user.
 - Body: none, unless the plan lists follow-ups.
-- PR URL: the row's PR link (`shared/repo-rows.md`), or none when the row has none. You open the PR. The agent never calls the PR service's API and never reads a credential file.
+- PR URL: the row's PR link (`shared/repo-rows.md`), or none when the row has none or the PR is skipped (`shared/repo-rows.md` "Rules"). You open the PR. The agent never calls the PR service's API and never reads a credential file.

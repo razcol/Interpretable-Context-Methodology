@@ -2,18 +2,20 @@
 
 version: 1
 
-After you approve: stage the reviewed files, commit with the key, push the branch, and give you the create-PR link against the PR target (the row's PR target when the run's base equals the row's Base, or the run's base when it is another branch; the pushed branch when there is no PR link). Runs only on `approve <KEY> [on <base>] [as <label>]` (commit and push) or `commit <KEY> [on <base>] [as <label>]` (commit only).
+After you approve: stage the reviewed files, commit with the key, push the branch, and give you the create-PR link against the PR target (the row's PR target when the run's base equals the row's Base, or the run's base when it is another branch; the pushed branch when there is no PR link; when the PR is skipped (`../../shared/repo-rows.md` "Rules"), the reply says why instead of giving a link). Runs only on `approve <KEY> [on <base>] [as <label>]` (commit and push) or `commit <KEY> [on <base>] [as <label>]` (commit only).
 
 ## Inputs
 
 | Source | File/Location | Section/Scope | Why |
 |--------|--------------|---------------|-----|
 | Stage 06 | `<runs>/<RUN>/06-handoff/handoff.md` | "files", "dev artifacts left out", branch, work tree | What you reviewed |
-| Stage 03 | `<runs>/<RUN>/03-plan/plan.md` | "base", "Change" | Diff/PR base and commit subject source |
+| Stage 03 | `<runs>/<RUN>/03-plan/plan.md` | "base", "base ref", "Change" | Diff/PR base and commit subject source |
+| Stage 04 | `<runs>/<RUN>/04-implement/implement-record.md` | "branch" | The branch point for PR skip case 4 |
+| Stage 03b | `<runs>/<RUN>/03b-baseline/baseline-record.md`, when it exists | "branch" | The same, when 03b made the branch |
 | Steps | `references/release-steps.md` | Full file | Commands, record |
 | Git | `../../shared/git-rules.md` | "Allowed per stage", "Never staged", "Commit and PR" | Limits, subject, PR URL |
 | Repos | `<data-root>/workspaces/ticket-execution/repos.md` | The root's row, and "Notes" lines for the run's key and repo | Commit subject pattern, PR target, PR link |
-| Repo rows | `../../shared/repo-rows.md` | "Columns", "Rules" | How to fill the patterns and the PR link |
+| Repo rows | `../../shared/repo-rows.md` | "Columns", "Rules", "Base forms" | How to fill the patterns and the PR link, the PR skip |
 
 ## Process
 

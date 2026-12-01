@@ -4,7 +4,7 @@
 The rules live in "Run claims" under "Data root" in _core/CONVENTIONS.md. Python 3
 standard library only. Every command prints one JSON object.
 
-  claim   --ws WS --key KEY [--base B [--label L]]
+  claim   --ws WS --key KEY [--base B [--label L]]   (B: a branch or a commit hash)
                                         claim a run key before the run's first stage (prints claimId, runId)
   port    --ws WS --key KEY --kind K    the run's own port (dev or cdp), the same one on every call
   target  --ws WS --key KEY --path P --root R --branch B
@@ -59,6 +59,8 @@ WS_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 JIRA_RE = re.compile(r"^[A-Z][A-Z0-9]+-\d+$")
 PROFILE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
+BASE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$")
+HEX_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 BASE_LINE_RE = re.compile(r"^\s*-\s*base:\s*`?([^\s`]+)`?")
 BRANCH_ORIGIN_RE = re.compile(r"^\s*-\s*branch:.*\b(?:from|at)\s+`?origin/([^\s`),;:]+)`?")
 HANDOFF_DIFF_RE = re.compile(r"\bDiff\s+(?:against|vs\.?)\s+`?origin/([^\s`),;:]+)`?")
@@ -237,6 +239,34 @@ def slugify(value):
     return re.sub(r"[^a-z0-9]+", "-", (value or "").lower()).strip("-")
 
 
+def base_slug(base):
+    """A commit hash (7 to 40 hex characters) slugs to its first 7, lowercased; a branch slugifies."""
+    b = strip_origin(base)
+    if HEX_RE.match(b):
+        return b[:7].lower()
+    return slugify(b)
+
+
+def check_base(base):
+    """The "Base forms" input check of workspaces/ticket-execution/shared/repo-rows.md."""
+    b = base or ""
+    if not BASE_RE.match(b) or ".." in b or b.endswith("/") or b.endswith(".lock"):
+        raise Bad(f"bad --base {base!r}: must match ^[A-Za-z0-9][A-Za-z0-9._/-]{{0,99}}$, "
+                  "contain no '..', and not end with '/' or '.lock'")
+
+
+def same_base(stored, given):
+    """True when two bases share a slug. Two commit hashes must also be one a prefix of the other."""
+    s, g = strip_origin(stored), strip_origin(given)
+    if base_slug(s) != base_slug(g):
+        return False
+    if HEX_RE.match(s) and HEX_RE.match(g):
+        a, b = s.lower(), g.lower()
+        if not (a.startswith(b) or b.startswith(a)):
+            raise Bad(f"base {given!r} and stored base {stored!r} share a slug but are different commits")
+    return True
+
+
 def validate_run_id(run_id):
     if not KEY_RE.match(run_id or "") or ".." in run_id:
         raise Bad(f"run id {run_id!r} exceeds run-key rules (^[A-Za-z0-9][A-Za-z0-9._-]{{0,63}}$)")
@@ -275,7 +305,7 @@ def mixed_bases(folder):
 
     def add(raw):
         b = strip_origin(raw)
-        s = slugify(b)
+        s = base_slug(b)
         if s and s not in seen:
             seen[s] = b
 
@@ -309,37 +339,38 @@ def resolve_slot(data, ws, key, base, label):
             raise Bad("--label requires --base")
         return key, None, None, None
 
+    check_base(base)
     if "--" in key or not JIRA_RE.match(key):
         raise Bad(f"--base requires a Jira key ([A-Z][A-Z0-9]+-\\d+, no '--'), got {key!r}")
 
     base_clean = strip_origin(base)
-    base_slug = slugify(base_clean)
-    if not base_slug:
+    slug = base_slug(base_clean)
+    if not slug:
         raise Bad(f"empty base slug for {base!r}")
 
     if label is not None:
         label_slug = slugify(label)
         if not label_slug:
             raise Bad(f"empty label slug for {label!r}")
-        run_id = f"{key}--{base_slug}--{label_slug}"
+        run_id = f"{key}--{slug}--{label_slug}"
         validate_run_id(run_id)
         folder = run_dir(data, ws, run_id)
         if folder.exists():
             meta, exists = read_run_meta(folder)
             if (not exists or meta.get("jira") != key
-                    or slugify(strip_origin(meta.get("base", ""))) != base_slug
+                    or not same_base(meta.get("base", ""), base_clean)
                     or meta.get("label") != label_slug
                     or (meta.get("runId") and meta.get("runId") != run_id)):
                 raise Bad(f"existing folder runs/{run_id} has missing or mismatched {RUN_META}")
             base_clean = meta["base"]
         return run_id, key, base_clean, label_slug
 
-    suf = f"{key}--{base_slug}"
+    suf = f"{key}--{slug}"
     suf_dir = run_dir(data, ws, suf)
     if suf_dir.exists():
         meta, exists = read_run_meta(suf_dir)
         if (not exists or meta.get("jira") != key
-                or slugify(strip_origin(meta.get("base", ""))) != base_slug
+                or not same_base(meta.get("base", ""), base_clean)
                 or meta.get("label") is not None
                 or (meta.get("runId") and meta.get("runId") != suf)):
             raise Bad(f"existing folder runs/{suf} has missing or mismatched {RUN_META}")
@@ -356,7 +387,7 @@ def resolve_slot(data, ws, key, base, label):
 
     intake_base = read_base_line(pri_dir / "01-intake" / "intake.md")
     meta_base = strip_origin(pri_meta.get("base", "")) if pri_meta and pri_meta.get("base") else None
-    if meta_base and intake_base and slugify(meta_base) != slugify(intake_base):
+    if meta_base and intake_base and base_slug(meta_base) != base_slug(intake_base):
         raise Bad(f"runs/{key}/{RUN_META} base ({meta_base}) differs from intake.md base ({intake_base})")
 
     found = mixed_bases(pri_dir) if pri_dir.is_dir() else []
@@ -364,7 +395,7 @@ def resolve_slot(data, ws, key, base, label):
         raise Bad(f"mixed bases in runs/{key} ({', '.join(found)}); split the folder before claim")
 
     recorded_base = meta_base or intake_base
-    if recorded_base is None or slugify(recorded_base) == base_slug:
+    if recorded_base is None or same_base(recorded_base, base_clean):
         stored_base = pri_meta["base"] if (pri_meta and pri_meta.get("base")) else (recorded_base or base_clean)
         validate_run_id(key)
         return key, key, stored_base, None
@@ -599,7 +630,7 @@ def main(argv=None):
 
     c = sub.add_parser("claim", help="claim a run key")
     common(c)
-    c.add_argument("--base", help="base git branch for this run (optional)")
+    c.add_argument("--base", help="base of this run (optional): a branch, or a commit hash of 7 to 40 hex characters")
     c.add_argument("--label", help="approach label for parallel runs on the same base (requires --base)")
     c.add_argument("--pid", type=int, help="owner process (default: the agent session that runs this)")
     c.add_argument("--checkout", help="ai-system checkout the run uses (default: this one)")

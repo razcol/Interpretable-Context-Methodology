@@ -8,7 +8,8 @@ Stage 04 follows this file as written, including the default on each question. T
 - ticket: <browse URL>
 - root: <root>
 - base: <base from intake.md>
-- branch: <name>  (new from origin/<base> | existing)
+- base ref: <from research.md "base ref">
+- branch: <name>  (new from <base ref> | existing)
 - work tree: <main tree | path of the worktree to create or reuse>
 - app root: <work tree>/code
 

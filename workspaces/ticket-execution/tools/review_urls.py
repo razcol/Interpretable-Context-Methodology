@@ -281,7 +281,7 @@ def classify(file, app_dir, reverse):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--app-root", required=True, help="folder with package.json and app/")
-    ap.add_argument("--base", required=True, help="branch the work started from, for example origin/<base>")
+    ap.add_argument("--base", required=True, help="the run's <base ref> from plan.md: origin/<base>, a local branch or a commit")
     ap.add_argument("--port", type=int, default=3000)
     ap.add_argument("--test-route", help="repo test page for CMS sections, from <data-root>/workspaces/ticket-execution/repos.md")
     args = ap.parse_args()

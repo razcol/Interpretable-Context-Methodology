@@ -182,6 +182,13 @@ class ReviewUrlTests(unittest.TestCase):
             self.assertEqual(by["app/components/New.js"]["kind"], "unmapped")
             self.assertEqual(sorted(data["urls"]), ["http://localhost:3001/", "http://localhost:3001/showrooms",
                                                     "http://localhost:3001/test/"])
+            # the run's <base ref> may be a commit hash: the same files as --base dev
+            dev_hash = subprocess.run(["git", "-C", tmp, "rev-parse", "dev"], check=True, capture_output=True,
+                                      text=True).stdout.strip()
+            by_hash = run(HERE / "review_urls.py", "--app-root", code, "--base", dev_hash, "--port", "3001",
+                          "--test-route", "/test/")
+            self.assertEqual(by_hash.returncode, 0, by_hash.stderr)
+            self.assertEqual(sorted(f["file"] for f in json.loads(by_hash.stdout)["files"]), sorted(by))
 
     def locale_repo(self, tmp):
         make_repo(tmp)
@@ -705,6 +712,11 @@ class WriteRecordTests(unittest.TestCase):
         code, data = self.write("05", "ABC-1", self.RECORD, "--run", "ABC-1--dev")
         self.assertEqual(code, 0, data)
         self.assertTrue(Path(self.runs, "ABC-1--dev", "05-verify", "verify-report.md").is_file())
+
+        # a commit base slugs to its first 7 hex characters (run_claim.py base_slug)
+        code, data = self.write("05", "ABC-1", self.RECORD, "--run", "ABC-1--abcdef1--z2")
+        self.assertEqual(code, 0, data)
+        self.assertTrue(Path(self.runs, "ABC-1--abcdef1--z2", "05-verify", "verify-report.md").is_file())
 
         for key, bad_run in (
             ("XYZ-2", "ABC-1--dev--try-a"),

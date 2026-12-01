@@ -53,7 +53,7 @@ Open:
 
 Running from `<app root>` on port <port> (<started for this run | your server, reused>). Log: `<log path>`.
 
-Branch `<branch>` in `<work tree>`, nothing staged or committed. Diff against `origin/<base>` in Source Control, or:
+Branch `<branch>` in `<work tree>`, nothing staged or committed. Diff against `<base ref>` in Source Control, or:
 <git diff --stat lines, at most 15; then "and N more">
 
 <Only when the plan or intake flagged a conflict between Jira text or comments and a ticket screenshot: **Ticket conflict (a note):** <Jira text or comment says X; the screenshot shows Y>. The change follows <X | Y>. Confirm which is right.>
@@ -70,7 +70,7 @@ Next:
 - `stop <KEY>[ on <base>][ as <label>]`: stop the server I started
 ```
 
-Include `on <base>` when the run's base differs from the row's Base (or when multiple bases exist for the key), and `as <label>` when the run has a label. `<PR target>` is the root's PR target in `<data-root>/workspaces/ticket-execution/repos.md` when the run's base equals the row's Base, or the run's `<base>` when it is another branch. When the row's PR link is `none` (or cannot be rewritten for the run's `<base>`), the `approve` line reads "commit and push; open the PR into `<PR target>` yourself".
+Include `on <base>` when the run's base differs from the row's Base (or when multiple bases exist for the key), and `as <label>` when the run has a label. `<PR target>` is the root's PR target in `<data-root>/workspaces/ticket-execution/repos.md` when the run's base equals the row's Base, or the run's `<base>` when it is another branch. When the row's PR link is `none` (or cannot be rewritten for the run's `<base>`), the `approve` line reads "commit and push; open the PR into `<PR target>` yourself". When the PR is skipped (`../../../shared/repo-rows.md` "Rules", PR skip, checked in `<work tree>` now), the `approve` line reads "commit and push; no PR, because <the case that holds, in one clause: the base is a commit, the local `<base>` is not on origin, the local `<base>` has <n> commits not on `origin/<base>`, `<branch>` was created from a commit with <m> commits not on `origin/<base>`, or the commit `<branch>` was created from is not recorded>", so the handoff does not promise a link. Stage 07's own check at release decides; this line states what 06 found.
 
 Image differences: copy the differences from `verify-report.md`. Do not open the image again to settle them. Match by number, never by model name. When verify did not record which number was on screen, write "verify did not record which number was shown". Never print the test identity values.
 

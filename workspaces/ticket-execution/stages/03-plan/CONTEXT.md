@@ -12,14 +12,14 @@ Write the plan stage 04 will follow: scope, files, branch, work tree, the accept
 | Stage 02 | `<runs>/<RUN>/02-research/research.md` | Full file | Paths, siblings, tree state |
 | Shape | `references/plan-shape.md` | Full file | `plan.md` sections and rules |
 | Repos | `<data-root>/workspaces/ticket-execution/repos.md` | The root's row, its "Notes" and "Test logins" | Branch pattern, work tree, test route |
-| Repo rows | `../../shared/repo-rows.md` | "Columns", "Rules" | How to read the row |
+| Repo rows | `../../shared/repo-rows.md` | "Columns", "Rules", "Base forms" | How to read the row; code read at the base |
 | Git | `../../shared/git-rules.md` | "The stop", "Your work comes first" | What the plan may promise |
 | Records | `../../shared/tools.md` | "Writing records" | How to write this stage's record when the chat is rooted in the app repo |
 
 ## Process
 
 1. The record's first line is `version: 1`. Pick the branch name and the work tree from the repo row, the tree state in `research.md`, and "Rules" in `../../shared/repo-rows.md`. When `<RUN>` is `<KEY>--<tail>`, append `--<tail>` to the branch name built from the row pattern, and append `--<tail>` to the worktree's last path component unless it already ends with `--<tail>`. A labeled run (`as <label>`) always uses a worktree. A re-run keeps the branch already written in this run's `plan.md`; never reuse a branch recorded in another run of the same ticket.
-2. Write `plan.md` as `references/plan-shape.md` says. Only what the acceptance lines need. Every question includes the default this run will take. When the Jira text or a comment disagrees with a ticket screenshot (casing, copy, numbers), flag it in the plan: a "conflict" line under "Questions" naming both sides and the default this run follows. Do not settle it silently. Stage 06 reads that line and surfaces it in `handoff.md`.
+2. Write `plan.md` as `references/plan-shape.md` says, copying `research.md` "base ref" (`origin/<base>` when it has none). When `research.md` says `code read at: <base ref>`, read existing files at the base as `../../shared/repo-rows.md` "Code read at the base" says. Only what the acceptance lines need. Every question includes the default this run will take. When the Jira text or a comment disagrees with a ticket screenshot (casing, copy, numbers), flag it in the plan: a "conflict" line under "Questions" naming both sides and the default this run follows. Do not settle it silently. Stage 06 reads that line and surfaces it in `handoff.md`.
 3. Run the audit. Fix and rewrite until it passes.
 4. Return the path to `plan.md` and each audit row. Do not create the branch. Do not open stage 04. Do not wait for an edit.
 
@@ -29,7 +29,7 @@ Write the plan stage 04 will follow: scope, files, branch, work tree, the accept
 |-------|---------------|
 | Every line | Each acceptance line from `intake.md` is in the checklist, or under "Not doing" with a reason |
 | Checkable | Each checklist row names a check method and a URL with widths, or says "not checkable locally" and why |
-| Files | Every file to change is a real path, or marked `new` |
+| Files | Every file to change is a real path, or marked `new`; when `research.md` says `code read at: <base ref>`, every path not marked `new` passes `git -C <root> cat-file -e "<base ref>:<path>"` |
 | Branch | Name follows the repo pattern, includes the key, and appends `--<tail>` when `<RUN>` is `<KEY>--<tail>` |
 | No edits | `git status` of the root is the same as in `research.md` |
 | Small | No file or change that no checklist row needs |

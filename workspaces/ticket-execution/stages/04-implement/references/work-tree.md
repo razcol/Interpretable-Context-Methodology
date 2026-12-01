@@ -1,6 +1,6 @@
 # Work tree
 
-`<root>`, `<branch>` and `<path>` come from `plan.md`. `<ws>` is the workspace folder `../../../shared/tools.md` names. `<base>` is the plan's `base` line (the row's Base, from `intake.md`). Run git outside the sandbox when the root is outside this workspace.
+`<root>`, `<branch>` and `<path>` come from `plan.md`. `<ws>` is the workspace folder `../../../shared/tools.md` names. `<base>` is the plan's `base` line (the row's Base, from `intake.md`). `<base ref>` is the plan's `base ref` line, `origin/<base>` when it has none (`../../../shared/repo-rows.md` "Base forms"). Run git outside the sandbox when the root is outside this workspace.
 
 ## Claim
 
@@ -18,7 +18,7 @@ Only when `git -C <root> status --short` is empty and this run holds the claim o
 
 ```bash
 git -C <root> fetch origin
-git -C <root> switch -c <branch> origin/<base>  # new branch
+git -C <root> switch -c <branch> <base ref>     # new branch
 git -C <root> switch <branch>                   # existing branch
 ```
 
@@ -28,7 +28,7 @@ If the tree is dirty or the current branch has unpushed commits (`git -C <root> 
 
 ```bash
 git -C <root> fetch origin
-git -C <root> worktree add -b <branch> <path> origin/<base>  # new branch
+git -C <root> worktree add -b <branch> <path> <base ref>     # new branch
 git -C <root> worktree add <path> <branch>                  # existing branch, not checked out elsewhere
 ```
 
@@ -56,12 +56,14 @@ When `node_modules` is missing in a fresh worktree, lint runs in stage 05 after 
 
 `<runs>/<RUN>/04-implement/implement-record.md`:
 
+The `- branch:` line keeps the branch point, which `../../../shared/repo-rows.md` "Rules" (PR skip case 4) reads. On a branch this run creates, write `created from <base ref> <hash>`. On an existing branch, write `existing at <hash>` and keep the `created from <base ref> <hash>` part of this run's earlier `implement-record.md`, or take it from `03b-baseline/baseline-record.md` when 03b created the branch. Leave it out only when neither record has one.
+
 ```markdown
 # <KEY> implement
 
 version: 1
 
-- branch: <name> (created from origin/<base> <hash> | existing at <hash>)
+- branch: <name> (created from <base ref> <hash> | existing at <hash>; created from <base ref> <hash>)
 - work tree: <main tree at root | worktree path>
 - app root: <path>/code
 - before: <clean | dirty files that were there before, untouched>
@@ -77,7 +79,7 @@ version: 1
 
 ## Change
 - goal: <one line from the change text, or "not a change pass">
-- diff vs origin/<base>: before <+a/-b> after <+c/-d>
+- diff vs <base ref>: before <+a/-b> after <+c/-d>
 - smaller option rejected: <one line and the reason, on a simplify, reduce or remove pass; otherwise "n/a">
 - added surface: <item: removed | kept: reason, one per line; "none"; or "n/a" when not a simplify, reduce or remove pass>
 

@@ -7,7 +7,7 @@ A run is keyed by its run id `<RUN>` (`<KEY>` for the first unlabeled base, `<KE
 | 01 | `01-intake/` | `issue.json`, `ticket.md`, `attachments/`, `intake.md` | Raw item, the readable ticket, the files, the working summary |
 | 02 | `02-research/` | `research.md` | Where the behavior lives, siblings, prior decisions, with paths |
 | 03 | `03-plan/` | `plan.md` | Scope, files, branch, work tree, acceptance checklist, review URLs |
-| 03b | `03b-baseline/` | `baseline-record.md`, `shots/`, `dev-server.json`, `dev-server.log` | Clean pre-edit screenshots (`row<N>__<W>x<H>.png`) from `origin/<base>`, or `status: skipped (<reason>)`; the server it started |
+| 03b | `03b-baseline/` | `baseline-record.md`, `shots/`, `dev-server.json`, `dev-server.log` | Clean pre-edit screenshots (`row<N>__<W>x<H>.png`) from the run's `<base ref>`, or `status: skipped (<reason>)`; the server it started |
 | 04 | `04-implement/` | `implement-record.md` | Branch, work tree path, base commit, files changed, plan deviations, lint |
 | 05 | `05-verify/` | `verify-report.md`, `shots/`, `dev-server.json`, `dev-server.log` | One row per acceptance line with PASS, FAIL or NOT VERIFIED; the server the run started |
 | 06 | `06-handoff/` | `handoff.md` | What you review, where, and on which server |
