@@ -39,7 +39,7 @@ Written by the agent after reading `ticket.md` and the images. English. Hebrew t
 <Numbered list. Every concrete requirement from the description, the images and the comments, one per line, each tagged with its source: (description), (image <file>), (comment <author> <date>). Later comments win over earlier text; say so on the line when they conflict.>
 
 ## Images
-<One line per image: file, what it shows (desktop or mobile, which part), then either the Acceptance line numbers that cite it or 'carries no requirement: <why>'.>
+<One line per image: file, what it shows (desktop or mobile, which part), then either the Acceptance line numbers that cite it or 'carries no requirement: <why>'. Or "none".>
 
 ## Gaps
 <Missing images, truncated comments, unclear requirements, questions for the reporter. Or "none".>
@@ -48,3 +48,5 @@ Written by the agent after reading `ticket.md` and the images. English. Hebrew t
 ## Re-runs
 
 A second `start` on the same run id (QA returned it, new comments, a new image) reruns intake into that run's folder. Before overwriting, read the old `intake.md` "Acceptance" list from `<runs>/<RUN>/01-intake/`. In the new one, mark each line `new`, `changed` or `same`. Stage 03 plans only the `new` and `changed` lines, on this run's existing branch. A new label or base is a new run and does not read another run's records.
+
+An `image pass` (the orchestrator's second 01 spawn at `mid` when "Images" has at least one image line) is not a re-run: it does not run `intake.py` again and keeps the first pass's Acceptance marks (`new`, `changed`, `same`), so 03 plans the same lines.

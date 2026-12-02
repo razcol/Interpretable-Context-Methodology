@@ -94,7 +94,7 @@ This table is the user's instruction for every stage spawn, in the skill's unit-
 
 | Stage | Base tier | Leave the base only when |
 |-------|-----------|--------------------------|
-| 01 intake | light | Never; a failed audit retries as `mid` |
+| 01 intake | light | `intake.md` "Images" has at least one image line (not `none`) after the first pass: spawn 01 once more at `mid` with `image pass` in the brief, to read the images and rewrite `intake.md`; a failed audit retries as `mid` |
 | 02 research | mid | `intake.md` names more than one root, or has more than five acceptance lines |
 | 03 plan | strong | Always `strong` |
 | 03b baseline | mid | A row sends a form and "Form submits" is `yes`; the same as 05 verify. The scripted sign-in alone stays mid, and it never drops to light |
