@@ -56,6 +56,8 @@ Running from `<app root>` on port <port> (<started for this run | your server, r
 Branch `<branch>` in `<work tree>`, nothing staged or committed. Diff against `<base ref>` in Source Control, or:
 <git diff --stat lines, at most 15; then "and N more">
 
+<Only when "committed, not pushed" in `handoff.md` is not `none`: **Committed, not pushed:** <those files>. They sit in a local commit from an earlier `commit` or a stopped release; `approve` pushes them with the rest.>
+
 <Only when the plan or intake flagged a conflict between Jira text or comments and a ticket screenshot: **Ticket conflict (a note):** <Jira text or comment says X; the screenshot shows Y>. The change follows <X | Y>. Confirm which is right.>
 
 <Only when plan "Questions" has a `kind: behaviour` question without `answered:`: **Defaults taken (behaviour):** one line each, the question and the default this run took.>
@@ -116,6 +118,7 @@ version: 1
 - handed off: <date time>
 - port: <port>, pid: <pid>, started by this run: <yes | no>
 - files: <full list from git status, without dev artifacts>
+- committed, not pushed: <git -C <work tree> diff --name-only <start>..HEAD, or none>
 - dev artifacts left out: <list or none>
 - schema.prisma: <from dev-server.json "schema">
 - server check: <alive | restarted, alive | stopped, not answering> at <date time>
@@ -124,4 +127,6 @@ version: 1
 - behaviour defaults: <one line each, every `kind: behaviour` question in plan "Questions" without `answered:`, and the default the run took | none>
 ```
 
-Stage 07 compares the tree with "files" before it stages anything.
+"committed, not pushed": `<start>` is the `- start:` line of `<runs>/<RUN>/07-release/release-record.md` when its current release (the lines above `## Earlier releases`) has a `- pushed: no` line; otherwise write `none` without running git. When it is not `none`, the message gets the **Committed, not pushed** line under the diff lines, so the handoff still shows files already sitting in a local commit.
+
+Stage 07 releases only the version stage 05 verified and stages the paths in "files" and "committed, not pushed" (`../../07-release/references/release-steps.md` "Release range and record").

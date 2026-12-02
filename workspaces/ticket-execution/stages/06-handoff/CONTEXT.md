@@ -12,6 +12,7 @@ Hand you the work ready to review: the app running on the changed code, the exac
 | Stage 05 | `<runs>/<RUN>/05-verify/dev-server.json` | Full file | Port, app root, dev artifacts |
 | Stage 04 | `<runs>/<RUN>/04-implement/implement-record.md` | "branch", "work tree", "app root", "Files changed" | What changed and where |
 | Stage 03b | `<runs>/<RUN>/03b-baseline/baseline-record.md`, when it exists | "branch" | The branch point for PR skip case 4 |
+| Stage 07 | `<runs>/<RUN>/07-release/release-record.md` | "start", "pushed" (when it exists) | Files already committed |
 | Stage 03 | `<runs>/<RUN>/03-plan/plan.md` | "base", "base ref", "Review URLs", "Acceptance checklist" | Diff base, where to look and what for |
 | Message | `references/handoff-message.md` | Full file | URL rules, message and `handoff.md` shape |
 | Tools | `../../shared/tools.md` | "run_claim.py", "dev_server.py", "review_urls.py", "Writing records" | The run's ports, server check, changed files to routes |
@@ -48,7 +49,7 @@ Hand you the work ready to review: the app running on the changed code, the exac
 | Alive | `dev_server.py status` ran unsandboxed in this stage and answered before any live URL was posted. A server that did not answer was restarted and re-checked, or its URLs are marked stopped. No dead URL is posted as live |
 | Evidence page | `06-handoff/evidence.html` exists and the message and `handoff.md` give both its `\\wsl.localhost\...` path and its Linux path beside the raw shots path, or say the page was not built |
 | Conflicts | Each conflict between Jira text or comments and a ticket screenshot that the plan or intake flagged is a short note in `handoff.md` and the message, naming both sides |
-| Nothing staged | `git diff --cached` empty, no new commit on the branch |
+| Nothing staged | `git diff --cached` empty, and HEAD is the same at the end of this stage as at its start |
 | Honest | FAIL and NOT VERIFIED rows appear in the message before the URLs. A PASS the fresh request did not show is reported as not verified for you. Each image difference stage 05 listed for an image-tied row is in the message before the URLs, as a note. It does not change a PASS, the ready line, or the checklist count. Two image reads that disagree on a model name are not a FAIL and do not block PASS |
 | Files | The file list matches `git status` minus dev artifacts |
 | No extra sign-in | Verify's screenshot of the review page was reused when the server was not restarted and the working tree was unchanged since verify |

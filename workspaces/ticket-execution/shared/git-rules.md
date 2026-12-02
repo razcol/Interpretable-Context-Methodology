@@ -21,7 +21,7 @@ Force-push and amend run only when you type those words for that key. Amend mean
 
 - Workspace records: anything under this workspace, report or summary markdown, `field-report.md`.
 - Dev server output: `code/prisma/schema.prisma` unless `plan.md` lists it, `code/AGENTS.md` or `CLAUDE.md` blocks between `nextjs-agent-rules` markers, `code/.env*`, `.next/`, logs.
-- Files you changed by hand that the handoff did not list. Stage 07 asks once about those.
+- A file changed after the last verified version is never released unverified: stage 07 stops and the run re-verifies it (`stages/07-release/references/release-steps.md` "Release range and record").
 - Unused assets the code does not import.
 
 ## Your work comes first
