@@ -127,6 +127,9 @@ version: 1
 - tree: <id>
 - version commit: <id>
 
+## Diagnosis
+<cause, file:line, when `../CONTEXT.md` step 4 asks for it, or n/a>
+
 ## Files changed
 - `<path>`: <one line>
 
@@ -151,5 +154,5 @@ version: 1
 
 ## Changes
 - <date> implement: <one line>
-- <date> change: <your text, one line>
+- <date> change: <your text, one line> (open FAIL rows: <n,...> | none)
 ```
