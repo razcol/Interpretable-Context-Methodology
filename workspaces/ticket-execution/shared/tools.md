@@ -125,7 +125,7 @@ V clean $A                                                                     #
 
 ```bash
 python3 <ws>/tools/reverify_scope.py $A (--from v<N> | --from-tree <tree id>) (--to v<M>|HEAD|worktree | --to-tree <tree id>) \
-  --plan <runs>/<RUN>/03-plan/plan.md --report <previous verify-report.md> --repo <repo> --notes <data-root>/workspaces/ticket-execution/repos.md
+  --plan <runs>/<RUN>/03-plan/plan.md --report <the file stage 05 moved to 05-verify/history/ at its start> --repo <repo> --notes <data-root>/workspaces/ticket-execution/repos.md
 ```
 
 - `$A` as in "version_snapshot.py". Stage 05 passes `--from-tree` (the previous report's `- version:` tree) and `--to-tree` (`implement-record.md` "tree"; `stages/05-verify/references/verify-steps.md` "Version and scope"). Changed files come from `version_snapshot.py diff` with the same exclusion list.

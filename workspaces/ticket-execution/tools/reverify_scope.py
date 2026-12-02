@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Say which checklist rows stage 05 must run again and which it may carry from its previous report.
+"""Say which checklist rows stage 05 must run again and which it may carry from its previous report
+(the file stage 05 moved to 05-verify/history/ at its start, shared/run-records.md "Pass history").
 
 Usage:
   reverify_scope.py --work-tree <wt> --run <RUN> --run-dir <runs>/<RUN>
                     (--from v<N> | --from-tree <tree id>) (--to v<M>|HEAD|worktree | --to-tree <tree id>)
-                    --plan <plan.md> --report <previous verify-report.md> --repo <repo> --notes <repos.md>
+                    --plan <plan.md> --report <05-verify/history/ file> --repo <repo> --notes <repos.md>
 
 Changed files come from `version_snapshot.py diff` with the same arguments (same exclusion list).
 The scope comes from the repo's Notes line `- <repo> re-verify scope: global <globs>; dynamic <globs>`.

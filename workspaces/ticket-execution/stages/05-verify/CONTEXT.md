@@ -12,7 +12,8 @@ Check each acceptance line in the running app with a headless browser, and recor
 | Stage 04 | `<runs>/<RUN>/04-implement/implement-record.md` | Full file | Work tree, app root, files, lint state |
 | Stage 04b | `<runs>/<RUN>/04b-review/review.json`, when it exists | "verdict", open "findings", "behaviourChange" | The review result for the report's `- review:` line; no file means no review ran (an older run), which is not an error |
 | Stage 01 | `<runs>/<RUN>/01-intake/attachments/` | Images the checklist names | What it should look like |
-| Stage 05 | `<runs>/<RUN>/05-verify/verify-report.md` | Full file, the previous pass (read before it is replaced) | Carried rows |
+| Stage 05 | `<runs>/<RUN>/05-verify/history/<version>-verify-report.md`, the file step 0 moved (none on a first pass) | Full file, the previous pass | Carried rows |
+| Run records | `../../shared/run-records.md` | "Pass history" | The move at the start and its file name |
 | Stage 03b | `<runs>/<RUN>/03b-baseline/baseline-record.md` | Full file (when present) | Baseline server, rows captured, widths, rows with no baseline |
 | Stage 03b | `<runs>/<RUN>/03b-baseline/shots/` | `row<N>__<W>x<H>.png` (when present) | The Before shot each post-change screenshot is compared with |
 | Steps | `references/verify-steps.md` | Full file | Version and scope, server, browser commands, report shape |
@@ -23,7 +24,7 @@ Check each acceptance line in the running app with a headless browser, and recor
 
 ## Process
 
-0. Sort the checklist before any server or browser. When "Form submits" is not `yes`, every row that sends a form is NOT VERIFIED with "submit not allowed", and it gets no browser. A row whose Check says `not checkable locally` is NOT VERIFIED with that text, and it gets no browser. When no row remains, write the report (after step 0a) and return. Do not start the server or the browser for an empty remainder.
+0. When `verify-report.md` exists, first move it to `05-verify/history/<version>-verify-report.md` (`../../shared/run-records.md` "Pass history"); that moved file is the previous report. Then sort the checklist before any server or browser. When "Form submits" is not `yes`, every row that sends a form is NOT VERIFIED with "submit not allowed", and it gets no browser. A row whose Check says `not checkable locally` is NOT VERIFIED with that text, and it gets no browser. When no row remains, write the report (after step 0a) and return. Do not start the server or the browser for an empty remainder.
 0a. Version and scope (`references/verify-steps.md` "Version and scope"), before step 0's early return: the tree must equal `implement-record.md` "tree", otherwise write the blocked report and return; then decide which rows run and which are carried from the previous report.
 1. Start or reuse the dev server for the app root (`dev_server.py up` reuses the one `03b-baseline` started when it still runs on the same `<app>`) as `references/verify-steps.md` "Server" says. When lint was deferred, run it now. `eslint` reporting a JSON or config file (for example `He.json`) as ignored, or printing no output for it, is an expected no-op, not a failure (`references/verify-steps.md` "Lint").
 2. Start the headless browser only when a row remains: the run's own profile and port (`references/verify-steps.md` "Run ports and browser"), or reuse it when it already runs.

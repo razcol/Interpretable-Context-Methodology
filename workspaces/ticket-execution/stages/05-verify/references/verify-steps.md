@@ -10,11 +10,11 @@ Run this first, before any server and before step 0's early return, so every rep
    - `"equals": true`: write `- version: v<M> (tree <id>)` with the record's `- version:` and `- tree:` values.
    - `"equals": false`: the tree changed after stage 04. Run no row and start nothing. Write the report with `- status: blocked (tree changed after stage 04: <files>)`, where `<files>` is what `V diff $A --from-tree <implement-record.md "tree"> --to worktree` lists, and no rows, then return. The orchestrator's route is in `../../../CLAUDE.md` "Orchestrator".
    - No `- tree:` line (a record from before versions): skip the compare, run `V take $A --record`, write its `version` and `tree` on the `- version:` line, and run every row (scope `no version recorded`).
-2. Scope. When the previous `verify-report.md` (read it before you replace it) has a `Verified at` column and a `- version: v<N> (tree <id>)` line, run:
+2. Scope. When the previous report (the file `../CONTEXT.md` step 0 moved to `$R/history/`; no move means none) has a `Verified at` column and a `- version: v<N> (tree <id>)` line, run:
 
    ```bash
    python3 <ws>/tools/reverify_scope.py $A --from-tree <the previous report's tree> --to-tree <the tree from step 1> \
-     --plan <runs>/<RUN>/03-plan/plan.md --report $R/verify-report.md --repo <repo> \
+     --plan <runs>/<RUN>/03-plan/plan.md --report $R/history/<that moved file> --repo <repo> \
      --notes <data-root>/workspaces/ticket-execution/repos.md
    ```
 
