@@ -45,7 +45,7 @@ def agent(monkeypatch):
     return Fake
 
 
-@pytest.mark.parametrize("harness", ["cursor", "claude-code"])
+@pytest.mark.parametrize("harness", ["cursor", "claude-code", "kiro"])
 def test_tiers_structural_invariants(harness):
     h = models.load()[harness]
     never = h["never"]
@@ -207,3 +207,64 @@ def test_check_claude_code_passes_and_rejects_low_effort_in_mid(tmp_path, monkey
 def test_parse_slugs_ignores_header_and_tip():
     text = listing(["grok-4.7-high", "claude-opus-5-5-high"]) + "Failed to load - something\n"
     assert models.parse_slugs(text) == {"grok-4.7-high", "claude-opus-5-5-high"}
+
+
+def kiro_listing(ids):
+    return json.dumps({"models": [{"model_id": i, "model_name": i, "rate_multiplier": 1.0} for i in ids]})
+
+
+def all_kiro_models():
+    h = models.load()["kiro"]
+    return sorted({e["model"] for _, _, f in models.entries(h) for e in models.ranked(f)})
+
+
+def test_pick_kiro_names_the_agent(capsys):
+    out = pick_json(capsys, "--harness", "kiro", "--tier", "strong", "--hardest")
+    assert out["tool"] == "invoke_sub_agent"
+    assert out["call"]["subagent_type"] and out["call"]["model"] and out["call"]["effort"]
+
+
+def test_check_kiro_lists_models(agent, capsys):
+    agent.result = (kiro_listing(all_kiro_models()), 0, None)
+    assert models.main(["check", "--harness", "kiro"]) == 0
+    out = capsys.readouterr().out
+    assert agent.calls[-1] == ["kiro-cli", "chat", "--list-models", "--format", "json"]
+    assert out.startswith("PASS floor") and "FAIL" not in out and "PASS claude-code" not in out
+
+
+def test_check_kiro_fails_an_unlisted_model(agent, capsys):
+    ids = all_kiro_models()
+    agent.result = (kiro_listing(ids[1:]), 0, None)
+    assert models.main(["check", "--harness", "kiro"]) == 1
+    assert f"{ids[0]} [" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("result, reason", [
+    (("error: not logged in\n", 1, None), "exit 1: error: not logged in"),
+    (('{"models": []}', 0, None), "no models listed"),
+    ((None, None, "timed out after 90 seconds"), "timed out after 90 seconds"),
+])
+def test_check_kiro_skips_when_models_not_listable(agent, capsys, result, reason):
+    agent.result = result
+    assert models.main(["check", "--harness", "kiro"]) == 0
+    out = capsys.readouterr().out
+    assert out.index("PASS floor") < out.index("SKIP: kiro models not listable (")
+    assert reason in out and "FAIL" not in out and "PASS claude-code" not in out
+
+
+def test_check_kiro_skips_without_binary(monkeypatch, capsys):
+    monkeypatch.setattr(models.shutil, "which", lambda name: None)
+    assert models.main(["check", "--harness", "kiro"]) == 0
+    out = capsys.readouterr().out
+    assert "SKIP: kiro models not listable" in out and "PASS claude-code" not in out
+
+
+def test_check_kiro_fails_hardest_without_a_step_up(tmp_path, monkeypatch, capsys):
+    data = json.load(open(models.TIERS))
+    del data["harnesses"]["kiro"]["strong"]["hardest"]["effort"]
+    bad = tmp_path / "tiers.json"
+    bad.write_text(json.dumps(data))
+    monkeypatch.setattr(models, "TIERS", str(bad))
+    monkeypatch.setattr(models.shutil, "which", lambda name: None)
+    assert models.main(["check", "--harness", "kiro"]) == 1
+    assert "FAIL escalation strong/default -> strong/hardest" in capsys.readouterr().out

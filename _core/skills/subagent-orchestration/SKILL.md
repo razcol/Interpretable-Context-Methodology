@@ -69,11 +69,12 @@ python3 scripts/models.py table --harness cursor --available <enabled,slugs>
 python3 scripts/models.py pick --harness claude-code --tier light --readonly
 python3 scripts/models.py pick --harness cursor --tier mid --retry --available <enabled,slugs>
 python3 scripts/models.py check --harness cursor   # every primary and fallback still exists and none is banned
+python3 scripts/models.py table --harness kiro     # Kiro: each entry is an agent name and that agent's model
 ```
 
-`pick` prints the call fields and a `fallbacks:` line (add `--json` for one JSON object, `--readonly` for `explore`/`Explore`). `table` resolves all four slots (`light`, `mid`, `strong`, `strong/hardest`) in one call. With `--available`, both pick the first enabled entry in each slot and exit 2 when none is. `check` prints `SKIP: cursor-agent models unavailable (...)` when offline or sandboxed; that is "not verified", not a failure.
+`pick` prints the call fields and a `fallbacks:` line (add `--json` for one JSON object, `--readonly` for `explore`/`Explore`). `table` resolves all four slots (`light`, `mid`, `strong`, `strong/hardest`) in one call. With `--available`, both pick the first enabled entry in each slot and exit 2 when none is. `check` prints `SKIP: cursor-agent models unavailable (...)` (Cursor) or `SKIP: kiro models not listable (...)` (Kiro) when offline or sandboxed; that is "not verified", not a failure.
 
-If the script cannot run, read [references/tiers.json](references/tiers.json) and the harness notes: [Claude Code](references/harness-claude-code.md), [Cursor](references/harness-cursor.md).
+If the script cannot run, read [references/tiers.json](references/tiers.json) and the harness notes: [Claude Code](references/harness-claude-code.md), [Cursor](references/harness-cursor.md), [Kiro](references/harness-kiro.md).
 
 ## 6. Check each return
 
