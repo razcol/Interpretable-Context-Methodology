@@ -2,20 +2,23 @@
 """Write one stage's record when the Write tool cannot reach the data root (a chat rooted in the app repo).
 
 Usage:
-  write_record.py --stage <01..07 or 03b> --key <KEY> [--run <RUN>] [--data-root DIR] < record
+  write_record.py --stage <01..07, 03b or 04b> --key <KEY> [--run <RUN>] [--record <name>] [--data-root DIR] < record
 
 The record text comes from stdin. There is no record path argument: the target is
 <data root>/workspaces/ticket-execution/runs/<RUN>/<NN-name>/<record>, with the record
-name fixed per stage (the table in shared/run-records.md; stage 03b writes
-<RUN>/03b-baseline/baseline-record.md). `--run` defaults to `--key`. When `--run`
+name taken from the stage's list (the table in shared/run-records.md; stage 03b writes
+<RUN>/03b-baseline/baseline-record.md). `--record` picks a name from that list and
+defaults to its first; stage 04b has review.md (default) and review.json. `--run` defaults to `--key`. When `--run`
 contains `--`, the part before the first `--` must equal `--key`. The data root is what
 _core/data-root/data_root.py resolve prints for this ai-system checkout (--data-root
 overrides it, for tests). The folder is created when missing, and the whole file is
 replaced atomically.
 
-Prints one JSON object. Exit codes: 0 written, 2 refused (unknown stage, bad key or run, no
-data root, or a target that resolves outside the run's <RUN>/<NN-name>/ folder, a
-symlink included), 3 empty content or no `version: N` line in the first five lines.
+Prints one JSON object. Exit codes: 0 written, 2 refused (unknown stage, a record name not
+in the stage's list, bad key or run, no data root, or a target that resolves outside the
+run's <RUN>/<NN-name>/ folder, a symlink included), 3 empty content, a `.md` record with no
+`version: N` line in the first five lines, or a `.json` record that is not valid JSON with
+an integer (not bool) top-level `version`.
 """
 
 import argparse
@@ -29,15 +32,17 @@ from pathlib import Path
 
 WS = Path(__file__).resolve().parent.parent
 HELPER = WS.parent.parent / "_core" / "data-root" / "data_root.py"
+# stage -> (folder, allowed record names); the first name is the default.
 RECORDS = {
-    "01": ("01-intake", "intake.md"),
-    "02": ("02-research", "research.md"),
-    "03": ("03-plan", "plan.md"),
-    "03b": ("03b-baseline", "baseline-record.md"),
-    "04": ("04-implement", "implement-record.md"),
-    "05": ("05-verify", "verify-report.md"),
-    "06": ("06-handoff", "handoff.md"),
-    "07": ("07-release", "release-record.md"),
+    "01": ("01-intake", ("intake.md",)),
+    "02": ("02-research", ("research.md",)),
+    "03": ("03-plan", ("plan.md",)),
+    "03b": ("03b-baseline", ("baseline-record.md",)),
+    "04": ("04-implement", ("implement-record.md",)),
+    "04b": ("04b-review", ("review.md", "review.json")),
+    "05": ("05-verify", ("verify-report.md",)),
+    "06": ("06-handoff", ("handoff.md",)),
+    "07": ("07-release", ("release-record.md",)),
 }
 KEY_RE = re.compile(r"[A-Z][A-Z0-9]+-\d+")
 RUN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -66,15 +71,25 @@ def data_root(given):
     return Path(os.path.realpath(root))
 
 
+def json_version_ok(text):
+    """A .json record: valid JSON whose top-level `version` is an int (a bool is not)."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return False
+    return isinstance(data, dict) and type(data.get("version")) is int
+
+
 def contained(folder, target):
     return os.path.realpath(folder) == str(folder) and os.path.realpath(target) == str(target)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--stage", required=True, help="stage id: two digits, 01 to 07, or 03b (baseline)")
+    ap.add_argument("--stage", required=True, help="stage id: two digits, 01 to 07, 03b (baseline) or 04b (review)")
     ap.add_argument("--key", required=True, help="Jira key, for example NSS-8")
     ap.add_argument("--run", help="run id folder (default: --key; when suffixed with '--', prefix must match --key)")
+    ap.add_argument("--record", help="record name from the stage's list (default: its first; 04b: review.md or review.json)")
     ap.add_argument("--data-root", help="data checkout to write into (default: data_root.py resolve)")
     args = ap.parse_args()
 
@@ -91,7 +106,10 @@ def main():
             out(2, error=f"run id {run_id!r} must match {args.key}--<base>[--<label>]")
     elif run_id != args.key:
         out(2, error=f"run id {run_id!r} does not match key {args.key!r}")
-    stage_dir, record = RECORDS[args.stage]
+    stage_dir, names = RECORDS[args.stage]
+    record = args.record if args.record is not None else names[0]
+    if record not in names:
+        out(2, error=f"record {record!r} is not one of stage {args.stage}'s: {', '.join(names)}")
     if not (WS / "stages" / stage_dir).is_dir():
         out(2, error=f"no stage folder stages/{stage_dir}")
     runs = data_root(args.data_root) / "workspaces" / WS.name / "runs"
@@ -103,7 +121,10 @@ def main():
     text = sys.stdin.read()
     if not text.strip():
         out(3, error="empty record on stdin")
-    if not any(VERSION_RE.match(line) for line in text.splitlines()[:5]):
+    if record.endswith(".json"):
+        if not json_version_ok(text):
+            out(3, error="not valid JSON with an integer top-level `version`")
+    elif not any(VERSION_RE.match(line) for line in text.splitlines()[:5]):
         out(3, error="no `version: N` line in the first five lines")
 
     folder.mkdir(parents=True, exist_ok=True)

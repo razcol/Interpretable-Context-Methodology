@@ -31,12 +31,20 @@ Write records with the Write or StrReplace tool. When a write is refused, read t
 When the chat's root is outside this workspace (usually the app repo), the Write tool cannot reach the data root. Write the record with `tools/write_record.py` instead:
 
 ```bash
-python3 <ws>/tools/write_record.py --stage <01..07> --key <KEY> [--run <RUN>] <<'RECORD'
+python3 <ws>/tools/write_record.py --stage <01..07|04b> --key <KEY> [--run <RUN>] [--record review.json] <<'RECORD'
 <full record text>
 RECORD
 ```
 
-It is the only shell exception in this section: no other heredoc, `python -c`, `tee`, `cat >` or redirect writes a record. The script writes only the stage's own record under `<runs>/<RUN>/<n>/` (it resolves the data root itself; `--run` defaults to `--key` and when suffixed with `--` its prefix must equal `--key`) and refuses every other path. The record name is fixed per stage (`shared/run-records.md`), the whole file is replaced, and the text must carry the `version:` line in its first five lines. For a small edit, read the current file and pass the full new text. Exit 0 written, 2 refused (unknown stage, bad key or run, no data root, a path outside that folder), 3 empty or no `version:` line.
+`--record review.json` (stage 04b) takes JSON with a top-level `"version": 1`:
+
+```bash
+python3 <ws>/tools/write_record.py --stage 04b --key <KEY> --run <RUN> --record review.json <<'RECORD'
+{"version": 1, "verdict": "APPROVED", "reviewedFrom": "<base ref>", "reviewedTo": "v<M>", "rulesApplied": [], "findings": [], "behaviourChanges": []}
+RECORD
+```
+
+It is the only shell exception in this section: no other heredoc, `python -c`, `tee`, `cat >` or redirect writes a record. The script writes only the stage's own record under `<runs>/<RUN>/<n>/` (it resolves the data root itself; `--run` defaults to `--key` and when suffixed with `--` its prefix must equal `--key`) and refuses every other path. The record name is the stage's default (`shared/run-records.md`) or the one `--record` names from that stage's list; exit 2 for any other name. The whole file is replaced. A `.md` record needs `version: N` in its first five lines; a `.json` record needs valid JSON with an integer top-level `version`. Exit 3 otherwise or on empty input. For a small edit, read the current file and pass the full new text. Exit 0 written, 2 refused (unknown stage, a record name not in the stage's list, bad key or run, no data root, a path outside that folder), 3 empty input, a `.md` record without `version: N` in its first five lines, or a `.json` record that is not valid JSON with an integer top-level `version`.
 
 When the script also refuses, put the record's full content in your return with the path it belongs at; the orchestrator reports it. The orchestrator never runs this script and never writes the record.
 

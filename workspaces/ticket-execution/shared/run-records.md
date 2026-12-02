@@ -9,17 +9,19 @@ A run is keyed by its run id `<RUN>` (`<KEY>` for the first unlabeled base, `<KE
 | 03 | `03-plan/` | `plan.md` | Scope, files, branch, work tree, acceptance checklist, review URLs |
 | 03b | `03b-baseline/` | `baseline-record.md`, `shots/`, `dev-server.json`, `dev-server.log` | Clean pre-edit screenshots (`row<N>__<W>x<H>.png`) from the run's `<base ref>`, or `status: skipped (<reason>)`; the server it started |
 | 04 | `04-implement/` | `implement-record.md` | Branch, work tree path, base commit, files changed, plan deviations, lint |
+| 04b | `04b-review/` | `review.md`, `review.json` | The review's verdict, findings, rules applied, behaviour changes fixed, the scope read |
 | 05 | `05-verify/` | `verify-report.md`, `shots/`, `dev-server.json`, `dev-server.log` | One row per acceptance line with PASS, FAIL or NOT VERIFIED; the server the run started |
 | 06 | `06-handoff/` | `handoff.md` | What you review, where, and on which server |
 | 07 | `07-release/` | `release-record.md` | Status, commit, push, PR URL, waivers |
 
-A change pass (`change <KEY> [on <base>] [as <label>]: ...`) rewrites 04, 05 and 06 for that run; 05 carries rows whose scope did not change, marked with the version they were verified at. The old files are replaced, and `implement-record.md` keeps a "Changes" list with one line per pass. A change pass never touches `03b-baseline/`: baselines persist across retries and change passes, and stage 03b does not run again while `baseline-record.md` exists.
+A change pass (`change <KEY> [on <base>] [as <label>]: ...`) rewrites 04, 04b, 05 and 06 for that run; 05 carries rows whose scope did not change, marked with the version they were verified at. The old files are replaced, and `implement-record.md` keeps a "Changes" list with one line per pass. A change pass never touches `03b-baseline/`: baselines persist across retries and change passes, and stage 03b does not run again while `baseline-record.md` exists.
 
 ## How `status` works
 
-List each `<RUN>` folder under `<runs>/` that has `01-intake/`. Read `run.json` when present to show the label: Jira key, base, and approach label when present (for example `MAIN-4451 (dev, shared-checkbox)`). For each run, a stage is COMPLETE when its main file exists (`intake.md`, `research.md`, `plan.md`, `baseline-record.md`, `implement-record.md`, `verify-report.md`, `handoff.md`, `release-record.md`), otherwise PENDING. Show the waiting state in words:
+List each `<RUN>` folder under `<runs>/` that has `01-intake/`. Read `run.json` when present to show the label: Jira key, base, and approach label when present (for example `ABC-8 (dev, shared-checkbox)`). For each run, a stage is COMPLETE when its main file exists (`intake.md`, `research.md`, `plan.md`, `baseline-record.md`, `implement-record.md`, `review.md`, `verify-report.md`, `handoff.md`, `release-record.md`), otherwise PENDING. Show the waiting state in words:
 
 - `plan.md` and no `implement-record.md`: "04 not started" (an interrupted run, not waiting on you). `baseline-record.md` is optional for this line: a `skipped` baseline counts as COMPLETE, and a missing one on a run that came before stage 03b is not an error.
+- `verify-report.md` and no `review.md`: 04b reads "not run (older run)".
 - `handoff.md` newer than any `release-record.md`: "06 waiting for your review", followed by the URLs from `handoff.md` and whether the server still answers (`tools/dev_server.py status --app-root <app root>`). This wins over the next line, because a re-verify writes a newer `handoff.md` while the record still says checkpoint waiting.
 - Otherwise, a `release-record.md` whose first `- status:` line says `checkpoint waiting (<reason>)`: 07 is PENDING, shown as "07 waiting: <reason>" (`stages/07-release/references/release-steps.md` "release-record.md"). A `release-record.md` with no `- status:` line (an older run) is COMPLETE, as before.
 
@@ -29,8 +31,8 @@ Then the runs that hold a claim now: `python3 ../../_core/data-root/run_claim.py
 Pipeline Status: ticket-execution
 
 ABC-7  rich image grid section
-  [01-intake] -> [02-research] -> [03-plan] -> [03b-baseline] -> [04-implement] -> [05-verify] -> [06-handoff] -> [07-release]
-   COMPLETE       COMPLETE         COMPLETE      COMPLETE         COMPLETE          COMPLETE       COMPLETE        PENDING
+  [01-intake] -> [02-research] -> [03-plan] -> [03b-baseline] -> [04-implement] -> [04b-review] -> [05-verify] -> [06-handoff] -> [07-release]
+   COMPLETE       COMPLETE         COMPLETE      COMPLETE         COMPLETE          COMPLETE        COMPLETE       COMPLETE        PENDING
   06 waiting for your review: http://localhost:3001/<test route>/ (server answers)
 
 Running now:

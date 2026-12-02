@@ -10,6 +10,7 @@ Check each acceptance line in the running app with a headless browser, and recor
 |--------|--------------|---------------|-----|
 | Stage 03 | `<runs>/<RUN>/03-plan/plan.md` | "Acceptance checklist", "Review URLs", "root", "app root" | What to check, where, at which widths; the repo row |
 | Stage 04 | `<runs>/<RUN>/04-implement/implement-record.md` | Full file | Work tree, app root, files, lint state |
+| Stage 04b | `<runs>/<RUN>/04b-review/review.json`, when it exists | "verdict", open "findings", "behaviourChange" | The review result for the report's `- review:` line; no file means no review ran (an older run), which is not an error |
 | Stage 01 | `<runs>/<RUN>/01-intake/attachments/` | Images the checklist names | What it should look like |
 | Stage 05 | `<runs>/<RUN>/05-verify/verify-report.md` | Full file, the previous pass (read before it is replaced) | Carried rows |
 | Stage 03b | `<runs>/<RUN>/03b-baseline/baseline-record.md` | Full file (when present) | Baseline server, rows captured, widths, rows with no baseline |

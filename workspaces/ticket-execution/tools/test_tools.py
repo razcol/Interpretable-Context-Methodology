@@ -794,6 +794,51 @@ class WriteRecordTests(unittest.TestCase):
             self.assertEqual(code, 2, (key, bad_run))
             self.assertFalse(data["ok"])
 
+    def test_review_stage_default_and_json_record(self):
+        Path(self.ws, "stages", "04b-review").mkdir(parents=True)
+        md = "version: 1\n\n# ABC-1 review\n\nVerdict: APPROVED.\n"
+        code, data = self.write("04b", "ABC-1", md)
+        folder = Path(self.runs, "ABC-1", "04b-review")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(Path(data["path"]), folder / "review.md")
+        self.assertEqual((folder / "review.md").read_text(), md)
+        js = '{"version": 1, "verdict": "APPROVED", "findings": [], "behaviourChanges": []}\n'
+        code, data = self.write("04b", "ABC-1", js, "--record", "review.json")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(Path(data["path"]), folder / "review.json")
+        self.assertEqual((folder / "review.json").read_text(), js)
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["review.json", "review.md"])
+
+    def test_json_record_needs_valid_json_and_integer_version(self):
+        Path(self.ws, "stages", "04b-review").mkdir(parents=True)
+        for text in ('{"verdict": "APPROVED"}', '{"version": "1"}', '{"version": 1.5}', '{"version": true}',
+                     '{"version": 1,', "version: 1\n", '[{"version": 1}]', ""):
+            code, data = self.write("04b", "ABC-1", text, "--record", "review.json")
+            self.assertEqual(code, 3, text)
+            self.assertFalse(data["ok"])
+        self.assertFalse(Path(self.runs, "ABC-1", "04b-review", "review.json").exists())
+
+    def test_unknown_record_name_is_refused(self):
+        Path(self.ws, "stages", "04b-review").mkdir(parents=True)
+        for stage, name in (("04b", "plan.md"), ("04b", "../review.json"), ("05", "review.json"), ("05", "other.md")):
+            code, data = self.write(stage, "ABC-1", self.RECORD, "--record", name)
+            self.assertEqual(code, 2, (stage, name))
+            self.assertFalse(data["ok"])
+        self.assertFalse(self.runs.exists())
+
+    def test_every_existing_stage_still_writes_its_old_file(self):
+        old = {"01": ("01-intake", "intake.md"), "02": ("02-research", "research.md"), "03": ("03-plan", "plan.md"),
+               "03b": ("03b-baseline", "baseline-record.md"), "04": ("04-implement", "implement-record.md"),
+               "05": ("05-verify", "verify-report.md"), "06": ("06-handoff", "handoff.md"),
+               "07": ("07-release", "release-record.md")}
+        for stage, (folder, name) in old.items():
+            Path(self.ws, "stages", folder).mkdir(parents=True, exist_ok=True)
+            code, data = self.write(stage, "ABC-1", self.RECORD)
+            self.assertEqual(code, 0, (stage, data))
+            self.assertEqual(Path(data["path"]), Path(self.runs, "ABC-1", folder, name))
+            code, data = self.write(stage, "ABC-1", self.RECORD, "--record", name)
+            self.assertEqual(code, 0, (stage, data))
+
 
 class ExtraLintTests(unittest.TestCase):
     EXAMPLE = HERE.parent / "targets" / "review-rules" / "global.lint.example.json"

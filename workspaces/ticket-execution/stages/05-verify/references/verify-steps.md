@@ -138,6 +138,7 @@ version: 1
 
 - server: http://localhost:<port> from <app> (<reused | started | not started>)
 - lint: <result> (an ignored JSON or config file is a no-op, not a failure)
+- review: <verdict of 04b-review/review.json> at <reviewedTo>, <N> open findings (<K> with behaviourChange: true) | not run (older run)
 - sign-ins: <N> (add `(1 retry on <page>)` when a page was retried once after an aborted call, or `(1 retry on <page>, other data)` after a retry for other data; at most one retry per page and width)
 - result: <N PASS, N FAIL, N NOT VERIFIED> (when a temporary-override pass ran, append `. Mock pass below: N PASS (mock), N FAIL`)
 - version: v<M> (tree <id>)

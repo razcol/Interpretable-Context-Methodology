@@ -10,6 +10,7 @@ One Jira ticket becomes reviewed, running work in its local repo, then a pushed 
 | Research | `stages/02-research/CONTEXT.md` | Where it lives, siblings, earlier decisions |
 | Plan | `stages/03-plan/CONTEXT.md` | Checklist, files, branch, review URLs, defaults; no stop |
 | Implement or change | `stages/04-implement/CONTEXT.md` | Branch or worktree, the change, lint |
+| Review the diff | `stages/04b-review/CONTEXT.md` | Fresh review against the plan and the repo's rules; read only |
 | Check it | `stages/05-verify/CONTEXT.md` | Browser checks per checklist row |
 | Hand it over | `stages/06-handoff/CONTEXT.md` | Running app, URLs, diff summary; stop |
 | Release | `stages/07-release/CONTEXT.md` | Commit, push, PR link after approval |

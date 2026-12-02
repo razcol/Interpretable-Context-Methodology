@@ -62,6 +62,8 @@ Branch `<branch>` in `<work tree>`, nothing staged or committed. Diff against `<
 
 <Only when plan "Questions" has a `kind: behaviour` question without `answered:`: **Defaults taken (behaviour):** one line each, the question and the default this run took.>
 
+Review: <APPROVED | CHANGES_REQUESTED> at <reviewedTo><only when findings are open: ; open: one line each, `<severity> <fileLine>: <problem>`> | Review: not run (older run)
+
 Checklist: <N> of <M> passed<only when a mock pass ran: (+<K> PASS (mock))>. Report: `<runs>/<RUN>/05-verify/verify-report.md`.
 Before (Baseline) vs. Annotated After, one click: [`evidence.html`](<wslPath>) (Windows: `<wslPath>`; Linux: `<html path>`). Raw files: `<runs>/<RUN>/05-verify/shots/` (after) and `<runs>/<RUN>/03b-baseline/shots/` (before, when present).
 
@@ -125,6 +127,7 @@ version: 1
 - schema.prisma: <from dev-server.json "schema">
 - server check: <alive | restarted, alive | stopped, not answering> at <date time>
 - checklist: <N> of <M> passed, or <N> of <M> passed (+<K> PASS (mock)) when a mock pass ran (same count as the message)
+- review: <the message's Review line: verdict at reviewedTo, then each open finding of `04b-review/review.json`, LOW included, one line each | not run (older run)>
 - evidence: <wslPath> (Linux: <html path>) | not built: <why>
 - ticket conflicts: <one line each, both sides and the side the change followed | none flagged>
 - behaviour defaults: <one line each, every `kind: behaviour` question in plan "Questions" without `answered:`, and the default the run took | none>

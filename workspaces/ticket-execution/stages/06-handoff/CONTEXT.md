@@ -11,6 +11,7 @@ Hand you the work ready to review: the app running on the changed code, the exac
 | Stage 05 | `<runs>/<RUN>/05-verify/verify-report.md` | Full file | Results, evidence, what was not verified |
 | Stage 05 | `<runs>/<RUN>/05-verify/dev-server.json` | Full file | Port, app root, dev artifacts |
 | Stage 04 | `<runs>/<RUN>/04-implement/implement-record.md` | "branch", "work tree", "app root", "Files changed" | What changed and where |
+| Stage 04b | `<runs>/<RUN>/04b-review/review.json`, when it exists | "verdict", "reviewedTo", open "findings", "behaviourChange" | The review line and every open finding in the message and `handoff.md` (`references/handoff-message.md`); no file means no review ran |
 | Stage 03b | `<runs>/<RUN>/03b-baseline/baseline-record.md`, when it exists | "branch" | The branch point for PR skip case 4 |
 | Stage 07 | `<runs>/<RUN>/07-release/release-record.md` | "start", "pushed" (when it exists) | Files already committed |
 | Stage 03 | `<runs>/<RUN>/03-plan/plan.md` | "base", "base ref", "Review URLs", "Acceptance checklist" | Diff base, where to look and what for |
