@@ -1,6 +1,6 @@
 # Ticket Execution
 
-One Jira ticket becomes reviewed, running work in its local repo, then a pushed branch and a PR link once you approve. Triggers are in `CLAUDE.md`.
+One Jira ticket becomes reviewed, running work in its local repo, then a pushed branch and a PR link once you approve; `pr <KEY>: <number or URL>` records the PR you opened. Triggers are in `CLAUDE.md`.
 
 ## Task Routing
 

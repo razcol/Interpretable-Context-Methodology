@@ -50,7 +50,7 @@ When the PR is skipped, the PR line is "PR skipped: <reason>. Pushed `<branch>` 
 
 On `commit`, the first line says "committed, not pushed" and the PR line is replaced with "`approve <KEY>[ on <base>][ as <label>]` pushes it."
 
-When the waiver gate stops (`../CONTEXT.md` "Process" step 2), the reply is the verdict, then the list as in `## Waivers needed`, then how to answer:
+When the waiver gate stops (`../CONTEXT.md` "Process", waiver gate step), the reply is the verdict, then the list as in `## Waivers needed`, then how to answer:
 
 ```markdown
 **<KEY> not released: waivers needed.** Nothing was committed.
@@ -98,6 +98,7 @@ version: 1
 - pushed: <yes, origin/<branch> | no (commit only) | no (checkpoint: hook changed <files>)>
 - version: v<N> (tree <id>, commit <id>)
 - PR: <link | no PR link for this repo, target <PR target> | not pushed | skipped (base <base ref>: <commit | local branch not on origin | local branch has <n> commits not on origin/<base> | branch created from <short hash>, <m> commits not on origin/<base> | branch point not recorded>)>
+- PR opened: <number or URL | none yet>
 - date: <date time>
 
 ## Waivers needed

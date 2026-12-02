@@ -2,7 +2,7 @@
 
 version: 1
 
-After you approve: stage the reviewed files, commit with the key, push the branch, and give you the create-PR link against the PR target (the row's PR target when the run's base equals the row's Base, or the run's base when it is another branch; the pushed branch when there is no PR link; when the PR is skipped (`../../shared/repo-rows.md` "Rules"), the reply says why instead of giving a link). Runs only on `approve <KEY> [on <base>] [as <label>]` (commit and push) or `commit <KEY> [on <base>] [as <label>]` (commit only).
+After you approve: stage the reviewed files, commit with the key, push the branch, and give you the create-PR link against the PR target (the row's PR target when the run's base equals the row's Base, or the run's base when it is another branch; the pushed branch when there is no PR link; when the PR is skipped (`../../shared/repo-rows.md` "Rules"), the reply says why instead of giving a link). Runs only on `approve <KEY> [on <base>] [as <label>]` (commit and push), `commit <KEY> [on <base>] [as <label>]` (commit only), or `pr <KEY> [on <base>] [as <label>]: <number or URL>` (pr record).
 
 ## Inputs
 
@@ -25,7 +25,8 @@ After you approve: stage the reviewed files, commit with the key, push the branc
 
 The release terms and the compare commands used below are defined in `references/release-steps.md` "Release range and record".
 
-1. The record's first line is `version: 1`. The assignment says `approve` (commit and push) or `commit` (commit only). If it says neither, stop and name the two words.
+1. The record's first line is `version: 1`. The assignment says `approve` (commit and push), `commit` (commit only) or `pr record`. If it says none of these words, stop and name the three.
+   On `pr record`: the text must be a number (`^[0-9]+$`) or an `https://` URL with no whitespace; otherwise stop and name both forms. When `release-record.md` does not exist, stop and say the run has not been released. Otherwise add or replace one `- PR opened: <number or URL>` line, written as given, in the current release (below its `- PR:` line, or, with none, below its last `- ` line above its first `##` heading; always above `## Earlier releases`), change no other line, run no git command, skip every later step, and reply with that line.
 2. When the current release of `release-record.md` has a `- pushed: yes` line: if there is nothing to release, return `nothing to release: <KEY> was pushed at <hash>` and write nothing; otherwise apply the Earlier-release move before anything else writes the record. With no record, or no `- pushed: yes` line, do nothing here.
 3. Snapshot compare: the work tree must equal the verified tree. When it does not (or `verify-report.md` has no `- version:` line), commit nothing, write the `unverified change` checkpoint and return it. No question is asked; the run re-verifies.
 4. Waiver gate, on `approve` and on `commit`. Build the list from `verify-report.md` and `plan.md`. `W1` to `Wn`, numbered in this order: the report rows, in report order (every results table, a "Mock pass" section too), whose Result is FAIL, `FAIL (mock)`, `PASS (mock)`, or NOT VERIFIED and not pre-declared; then every plan "Questions" entry with `kind: behaviour` (an untagged one reads as `kind: behaviour`, `../03-plan/references/plan-shape.md` "Rules", Kinds) and no `answered:` marker, in "Questions" order. `WA` is one id for every pre-declared row: a NOT VERIFIED row whose Check starts with `not checkable locally` both in the report and in the plan checklist row with the same `#`, or whose evidence says `submit not allowed`.
@@ -58,6 +59,7 @@ The release terms and the compare commands used below are defined in `references
 | No API | No PR service or Jira API call was made |
 | Waivers | Every id under "Waivers needed" has a waiver line, or the list was empty |
 | Refs | After a push: `git for-each-ref refs/ticket-execution/<RUN>/` is empty |
+| PR opened | On `pr record`: the current release has one `- PR opened:` line with the given text and no other line changed; the rows above read `n/a (pr record)` |
 
 ## Outputs
 
