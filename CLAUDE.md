@@ -42,6 +42,7 @@ model-workspace-protocol/
 | Split a task across subagents (when to split, briefs, model and effort per spawn, checking returns) | `_core/skills/subagent-orchestration/SKILL.md` |
 | Generate a planned Excalidraw flowchart of an idea or system | `_core/skills/system-flowcharts/SKILL.md` |
 | Read a project's live WordPress GraphQL schema for ACF sections, check fragments, or compare a field plan with a group | `_core/skills/wp-graphql/SKILL.md` |
+| Review a diff against a repo's rules | `_core/skills/code-review/SKILL.md` |
 | Find where your data lives (data root), or pair a maintenance worktree with a data worktree | `_core/CONVENTIONS.md`, "Data root" section |
 | Read the full MWP specification | `_core/CONVENTIONS.md` |
 | Understand the placeholder system | `_core/placeholder-syntax.md` |
