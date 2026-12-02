@@ -93,13 +93,14 @@
       "never": ["fast", "auto", "inherit", "*-fast", "cursor-grok-*", "*-none", "*-minimal", "grok-4.7-low", "grok-4.7-xhigh"]
     },
     "kiro": {
-      "tool": "invoke_sub_agent",
+      "tool": "run_workflow",
       "light": {
         "default": {
           "subagent_type": "worker-quick",
           "model": "claude-haiku-5.5",
+          "effort": "medium",
           "fallbacks": [
-            {"subagent_type": "worker", "model": "claude-sonnet-5.5"}
+            {"subagent_type": "worker", "model": "claude-sonnet-5.5", "effort": "high"}
           ]
         }
       },
@@ -107,8 +108,9 @@
         "default": {
           "subagent_type": "worker",
           "model": "claude-sonnet-5.5",
+          "effort": "high",
           "fallbacks": [
-            {"subagent_type": "worker-deep", "model": "claude-opus-5.5"}
+            {"subagent_type": "worker-deep", "model": "claude-opus-5.5", "effort": "medium"}
           ]
         }
       },
@@ -116,17 +118,18 @@
         "default": {
           "subagent_type": "worker-deep",
           "model": "claude-opus-5.5",
+          "effort": "medium",
           "fallbacks": [
-            {"subagent_type": "worker", "model": "claude-sonnet-5.5"}
+            {"subagent_type": "worker", "model": "claude-sonnet-5.5", "effort": "high"}
           ]
         },
         "hardest": {
-          "subagent_type": "worker-deep-high",
+          "subagent_type": "worker-deep",
           "model": "claude-opus-5.5",
           "effort": "high"
         }
       },
-      "never": ["auto", "auto-*", "inherit", "*-fast", "modelCategory on the call", "an agent without model"]
+      "never": ["auto", "auto-*", "inherit", "*-fast", "modelCategory on the call", "a run_workflow step without modelId and effortLevel"]
     }
   }
 }

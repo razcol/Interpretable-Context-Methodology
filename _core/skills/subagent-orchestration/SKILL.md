@@ -1,6 +1,6 @@
 ---
 name: subagent-orchestration
-description: "How to run work as an orchestrator with subagents in Cursor or Claude Code: when to split, how to cut units, how to brief and spawn workers (one or many similar), which model and effort to set (light, mid, or strong tier), how to check returns, retry and report. Use for ad-hoc tasks and for workspaces that delegate units or stages."
+description: "How to run work as an orchestrator with subagents in Cursor, Claude Code or Kiro: when to split, how to cut units, how to brief and spawn workers (one or many similar), which model and effort to set (light, mid, or strong tier), how to check returns, retry and report. Use for ad-hoc tasks and for workspaces that delegate units or stages."
 ---
 
 # Subagent Orchestration
@@ -62,14 +62,14 @@ Rules:
 - **Verifier integrity:** Verification, audit, and code-review units are at least `mid` (and at least the implementer's tier). Never downgrade a verifier to `light`.
 - A workspace may set a base tier per unit and list file-checkable conditions to step up. It fills the rows; this skill owns the format and rules.
 
-Get the exact call fields from `scripts/models.py` (backed by [references/tiers.json](references/tiers.json), the single source of truth). Resolve all tiers once at run start with `table`, or query one slot with `pick`. Do not type a slug from memory:
+Get the exact call fields from `scripts/models.py` (backed by [references/tiers.json](references/tiers.json), the single source of truth). Resolve all tiers once at run start with `table`, or query one slot with `pick`. Do not type a slug from memory. Use the `--harness` you are running in, and its harness file for where each field goes (in Kiro, `modelId` and `effortLevel` on every `run_workflow` call or step, because a workflow step ignores the agent config's model):
 
 ```bash
 python3 scripts/models.py table --harness cursor --available <enabled,slugs>
 python3 scripts/models.py pick --harness claude-code --tier light --readonly
 python3 scripts/models.py pick --harness cursor --tier mid --retry --available <enabled,slugs>
 python3 scripts/models.py check --harness cursor   # every primary and fallback still exists and none is banned
-python3 scripts/models.py table --harness kiro     # Kiro: each entry is an agent name and that agent's model
+python3 scripts/models.py table --harness kiro     # Kiro: agent name, modelId and effortLevel for run_workflow
 ```
 
 `pick` prints the call fields and a `fallbacks:` line (add `--json` for one JSON object, `--readonly` for `explore`/`Explore`). `table` resolves all four slots (`light`, `mid`, `strong`, `strong/hardest`) in one call. With `--available`, both pick the first enabled entry in each slot and exit 2 when none is. `check` prints `SKIP: cursor-agent models unavailable (...)` (Cursor) or `SKIP: kiro models not listable (...)` (Kiro) when offline or sandboxed; that is "not verified", not a failure.

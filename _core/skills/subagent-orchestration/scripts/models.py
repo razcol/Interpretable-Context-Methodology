@@ -79,7 +79,7 @@ def floor_problems(entry, tier, harness, never):
     if banned(model, never):
         why.append(f"{model} is banned")
     effort = entry.get("effort")
-    if harness == "claude-code" and effort is None:
+    if harness in ("claude-code", "kiro") and effort is None:
         why.append("no effort")
     allowed_efforts = EFFORTS_BY_TIER.get(tier, ("medium", "high", "xhigh", "max"))
     if effort is not None and effort not in allowed_efforts:

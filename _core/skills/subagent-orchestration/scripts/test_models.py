@@ -220,7 +220,7 @@ def all_kiro_models():
 
 def test_pick_kiro_names_the_agent(capsys):
     out = pick_json(capsys, "--harness", "kiro", "--tier", "strong", "--hardest")
-    assert out["tool"] == "invoke_sub_agent"
+    assert out["tool"] == "run_workflow"
     assert out["call"]["subagent_type"] and out["call"]["model"] and out["call"]["effort"]
 
 
@@ -261,7 +261,7 @@ def test_check_kiro_skips_without_binary(monkeypatch, capsys):
 
 def test_check_kiro_fails_hardest_without_a_step_up(tmp_path, monkeypatch, capsys):
     data = json.load(open(models.TIERS))
-    del data["harnesses"]["kiro"]["strong"]["hardest"]["effort"]
+    data["harnesses"]["kiro"]["strong"]["hardest"]["effort"] = "medium"
     bad = tmp_path / "tiers.json"
     bad.write_text(json.dumps(data))
     monkeypatch.setattr(models, "TIERS", str(bad))

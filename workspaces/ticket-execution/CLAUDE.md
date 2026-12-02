@@ -90,7 +90,7 @@ A stage fails its check when the output file is missing, or when no checkpoint i
 
 ### Subagent model
 
-This table is the user's instruction for every stage spawn, in the skill's unit-table format. Resolve all four slots once at run start with `python3 ../../_core/skills/subagent-orchestration/scripts/models.py table --harness cursor --available <enabled,slugs>` (or per stage with `pick --harness cursor --tier <tier>`, adding `--retry` for a retry). `subagent_type` stays `generalPurpose`, because every stage writes a record.
+This table is the user's instruction for every stage spawn, in the skill's unit-table format. Resolve all four slots once at run start with `python3 ../../_core/skills/subagent-orchestration/scripts/models.py table --harness cursor --available <enabled,slugs>` (or per stage with `pick --harness cursor --tier <tier>`, adding `--retry` for a retry). `subagent_type` stays `generalPurpose`, because every stage writes a record. In Kiro, use `--harness kiro` (no `--available`) and spawn each stage as the skill's Kiro harness file says: `run_workflow` with `workflowPath: agent://<subagent_type>`, the brief as `inputs.prompt`, and `modelId` and `effortLevel` from the slot, one stage at a time (the next call only after the previous run's end notice). A Kiro stage without both runs as this session's model and effort, whatever agent it names.
 
 | Stage | Base tier | Leave the base only when |
 |-------|-----------|--------------------------|
@@ -156,7 +156,7 @@ A background-command notice is not a server check (the skill's rule, applied her
 
 ## What to Load
 
-This table is for the subagent of that stage. The orchestrator loads this file and `../../_core/skills/subagent-orchestration/SKILL.md` (plus the Cursor harness file it names). It also reads, for routing only, `plan.md` "Questions" (the stop after 03), whether `implement-record.md` exists, whether `06-handoff/handoff.md` exists (`feedback`), and `08-pr-feedback/feedback-record.md` "Accepted", "Questions" and "Proposed review rules" (whether a feedback pass follows, and the message when none does), and the Result column of `05-verify/verify-report.md` (the 04 change-pass brief's `Open FAIL rows`).
+This table is for the subagent of that stage. The orchestrator loads this file and `../../_core/skills/subagent-orchestration/SKILL.md` (plus the harness file it names for the harness the run is in: Cursor, or Kiro). It also reads, for routing only, `plan.md` "Questions" (the stop after 03), whether `implement-record.md` exists, whether `06-handoff/handoff.md` exists (`feedback`), and `08-pr-feedback/feedback-record.md` "Accepted", "Questions" and "Proposed review rules" (whether a feedback pass follows, and the message when none does), and the Result column of `05-verify/verify-report.md` (the 04 change-pass brief's `Open FAIL rows`).
 
 | Stage | Load These | Do NOT Load |
 |-------|-----------|-------------|
