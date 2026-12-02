@@ -21,6 +21,7 @@ Rules that belong to one key or repo. Each adds to the generic rules in `shared/
 - <repo name> shared package: <installed package to search for helpers even when this repo is left out of the sibling survey>.
 - <repo name> re-verify scope: global <globs ...>; dynamic <globs ...>
 - <repo name> mock point: <file>: <what it overrides> (stage 05 may override this file when test data cannot reach a row; `stages/05-verify/references/verify-steps.md` "Temporary override")
+- <repo name> review rules: review-rules/<repo name>.md (in the data root, created by `setup`; read only when the repo's "Opted-in rules" row lists `repo-review-rules`; `shared/repo-rows.md` "Review rules")
 
 ## Lint
 

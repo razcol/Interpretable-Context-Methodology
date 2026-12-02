@@ -108,6 +108,8 @@ A rule here is a check on the code a change contains. The workflow's own steps (
 
 The folder `<data-root>/workspaces/ticket-execution/review-rules/` holds `global.lint.json` and `<repo>.lint.json` (lint rules for `extra_lint.py`, `shared/tools.md` "extra_lint.py") and `<repo>.md` (prose rules for the reviewer). All are user data, never in the repo. `<repo>` is the table's Repo value (the name `intake.md` "repo" holds), never the root folder name. A rule in any of them applies only when its id is opted in ("Opted-in rules").
 
+`<repo>.md` is read only when the repo's "Opted-in rules" row lists `repo-review-rules`; otherwise no stage opens it. `setup` creates it per repo from `../../../_core/skills/code-review/references/repo-rules-template.md` when it is missing (`setup/questionnaire.md` Q5), and a Notes line `<repo> review rules: review-rules/<repo>.md` points to it. A missing file, or a file that holds only the template's `<...>` placeholders, counts as no rules: `repo-review-rules` defines no rule for that repo, and the review names it under `- not defined:`.
+
 ## Test logins
 
 A repo in the table's "Test logins" has pages behind a login on the local dev server. Stages 05 and 06 sign in with the row's steps file and the secrets file the table names (mode 600, outside every repo). Agents never open, print or copy that file, and never put its values in a prompt, a record or chat; `interact.js --secrets-file` reads it.

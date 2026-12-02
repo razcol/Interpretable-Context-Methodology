@@ -35,6 +35,11 @@ These questions configure the workspace. Per-run facts (the ticket, and which ro
 - Type: free text, a path you create yourself with `JIRA_EMAIL=` and `JIRA_API_TOKEN=` lines, `chmod 600`. Do not paste the token into chat.
 - Default: `~/.config/jira/jira.env`. Without it, the run goes on and lists the images it could not download.
 
+### Q5: Review rules per repo
+- Files: `<data-root>/workspaces/ticket-execution/review-rules/<repo>.md`, one per Repo value in `repos.md` (`shared/repo-rows.md` "Review rules"). For each repo whose file is missing, create it from `../../_core/skills/code-review/references/repo-rules-template.md`, with `<repo name>` in its title replaced by the Repo value. A file that exists stays as it is.
+- Type: nothing to ask; this question only creates the files. You fill in each file yourself later, from the conventions your PR reviewers ask for.
+- Default: creating a file opts nothing in. Its rules apply to a repo only after you list `repo-review-rules` in that repo's "Opted-in rules" row (Q1 default: none).
+
 ---
 
 ## After Onboarding
