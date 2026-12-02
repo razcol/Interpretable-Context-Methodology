@@ -69,7 +69,7 @@ Extra widths: besides the plan's widths, check one width between each adjacent p
 Change and keep rows, only when `plan.md`'s checklist has a `Kind` column (a plan without one keeps the rules above and in "Annotated screenshots"). Open each after-shot and its baseline `03b-baseline/shots/row<N>__<W>x<H>.png` at every checked width:
 
 - A `kind: change` row whose after-shot matches its baseline at a checked width is FAIL with "after matches baseline at <W>", unless its plan row says `cannot discriminate: <reason>` (then judge it on the acceptance line alone and copy the reason into Evidence).
-- When the data that would show the change is missing, the "Before NOT VERIFIED" steps apply first (when this file has that section), and the row may then be NOT VERIFIED, naming the missing data.
+- When the data that would show the change is missing, the "Before NOT VERIFIED" steps apply first, and the row may then be NOT VERIFIED, naming the missing data.
 - A `kind: keep` row with a baseline passes only when its after-shot matches the baseline.
 - "Matches" is your judgment from the opened screenshots, not a pixel diff. Evidence says what was compared (the baseline file and the width) and names the difference, or says "matches baseline at <W>".
 
@@ -97,7 +97,7 @@ node $B/scripts/interact.js --profile <p> --fresh-context --viewport <W>x<H> --t
   --steps '[{"action":"goto","url":"http://localhost:<port><path>"}, <row steps>, {"action":"screenshot","name":"row<N>__<W>x<H>","annotations":[{"type":"box","selector":"<changed css>","badge":<N>,"label":"<short>"}]}]'
 ```
 
-- The sign-in takes about 35 seconds. One `interact.js` call per page and width covers all of that page's remaining rows. The number of sign-ins equals the number of distinct page and width pairs. A second sign-in for the same pair fails the Sign-ins audit row, with one exception: when a page's single sign-in call aborted on an overlay or selector error before reading any evidence (no assert or screenshot result for a row), retry that page once instead of leaving its rows NOT VERIFIED. Record it in the report as `sign-ins: N (1 retry on <page>)`. A call that read evidence and then failed is not retried, and a retry that aborts again leaves the rows NOT VERIFIED with the failed step.
+- The sign-in takes about 35 seconds. One `interact.js` call per page and width covers all of that page's remaining rows. The number of sign-ins equals the number of distinct page and width pairs. A second sign-in for the same pair fails the Sign-ins audit row, with one exception: when a page's single sign-in call aborted on an overlay or selector error before reading any evidence (no assert or screenshot result for a row), retry that page once instead of leaving its rows NOT VERIFIED. Record it in the report as `sign-ins: N (1 retry on <page>)`. A call that read evidence and then failed is not retried (except for other data, "Before NOT VERIFIED"), and a retry that aborts again leaves the rows NOT VERIFIED with the failed step.
 - PASS when that call shows the acceptance UI. A sign-in done any other way (values typed from a prompt, your own steps, `sessionStorage` written by hand) is NOT VERIFIED with "needs login".
 - A root with no "Test logins" row, or a call that fails inside the steps file: NOT VERIFIED with "needs login" and the failed step. A captcha that blocks the sign-in is recorded as such. Do not look for a bypass in the code or the env.
 - `screenshot.js`, `measure.js` and `capture.js` open new tabs without the session. On these pages, use the `screenshot` step and `consoleErrors` from `interact.js` instead.
@@ -107,6 +107,13 @@ node $B/scripts/interact.js --profile <p> --fresh-context --viewport <W>x<H> --t
 A row whose Check says `submits` sends the form only when the root's "Form submits" in `<data-root>/workspaces/ticket-execution/repos.md` is `yes`. Otherwise the row is NOT VERIFIED with "submit not allowed on this backend" and the browser stays closed for that row. Do not fill the form.
 
 When you submit, add `--responses '<request path or service name>'` and quote the field the row is about (for example `ErrorMessage`) next to the text on screen in Evidence. Do not write your own network listener.
+
+## Before NOT VERIFIED
+
+Before marking a row NOT VERIFIED for lack of data (no record in the state the row needs, an empty list), try other records the account already has, inside the same `interact.js` call: another item of the same list, or another record the account can open. Do not create, edit or delete data to get one. Evidence names the record used.
+
+- When the lack of data shows only after the call, one more call for that page and width is allowed, with other records. Record it as `sign-ins: N (1 retry on <page>, other data)`.
+- A page and width gets at most one retry, whatever the cause (an aborted call, "Pages behind a login", or other data); the report names the cause. When the retry also finds no usable record, the row is NOT VERIFIED, naming the missing data and the records tried.
 
 ## Report
 
@@ -119,7 +126,7 @@ version: 1
 
 - server: http://localhost:<port> from <app> (<reused | started | not started>)
 - lint: <result> (an ignored JSON or config file is a no-op, not a failure)
-- sign-ins: <N> (add `(1 retry on <page>)` when a page was retried once)
+- sign-ins: <N> (add `(1 retry on <page>)` when a page was retried once after an aborted call, or `(1 retry on <page>, other data)` after a retry for other data; at most one retry per page and width)
 - result: <N PASS, N FAIL, N NOT VERIFIED> (when a temporary-override pass ran, append `. Mock pass below: N PASS (mock), N FAIL`)
 - version: v<M> (tree <id>)
 - scope: <rows re-run, new rows included> re-run, <rows carried> carried (<fullReason, the step 1 or 2 reason, or "scoped">)
