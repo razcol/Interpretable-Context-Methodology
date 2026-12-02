@@ -64,6 +64,13 @@ Run it as a background shell command with no sandbox and full network, then wait
 
 Use `--timeout 60000` on the first call to a page; the first compile takes about 30 seconds. Heights for widths: 1920x1080, 1440x900, 1100x800, 768x1024, 375x812.
 
+Change and keep rows, only when `plan.md`'s checklist has a `Kind` column (a plan without one keeps the rules above and in "Annotated screenshots"). Open each after-shot and its baseline `03b-baseline/shots/row<N>__<W>x<H>.png` at every checked width:
+
+- A `kind: change` row whose after-shot matches its baseline at a checked width is FAIL with "after matches baseline at <W>", unless its plan row says `cannot discriminate: <reason>` (then judge it on the acceptance line alone and copy the reason into Evidence).
+- When the data that would show the change is missing, the "Before NOT VERIFIED" steps apply first (when this file has that section), and the row may then be NOT VERIFIED, naming the missing data.
+- A `kind: keep` row with a baseline passes only when its after-shot matches the baseline.
+- "Matches" is your judgment from the opened screenshots, not a pixel diff. Evidence says what was compared (the baseline file and the width) and names the difference, or says "matches baseline at <W>".
+
 ## Annotated screenshots
 
 Every UI-changing row's post-change screenshot is annotated through browser-cdp's DOM/SVG overlay. Do not use `sharp`, `canvas` or an image editor, and do not gate on a pixel diff: this is agent capture plus human review.

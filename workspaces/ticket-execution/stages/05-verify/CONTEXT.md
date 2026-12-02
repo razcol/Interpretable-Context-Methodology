@@ -40,6 +40,7 @@ Check each acceptance line in the running app with a headless browser, and recor
 | Submits | No form was sent unless the root's "Form submits" is `yes`; each sent form has its response quoted |
 | Images | Each row tied to a ticket image has its screenshot opened and compared, differences listed |
 | Annotations | Every UI-changing row's post-change screenshot carries targeted, non-obstructing annotations with `applied: true` in the JSON `annotations` array (changed region only, no full-page box, no label covering key context), or `verify-report.md` gives the reason no selector applied. Each row with a baseline in `03b-baseline/shots/` notes the baseline comparison |
+| Discriminates | Every change row with a baseline names the difference, or is FAIL or NOT VERIFIED under the Checks rule, or its plan row says cannot discriminate. A plan with no Kind column skips this row |
 | Errors | New console or page errors on the review URLs are listed. On a page behind a login they come from the sign-in call's `consoleErrors`. A `capture.js` result for that page is not evidence |
 | Clean | Browser stopped; dev server running; `git diff --cached` still empty |
 | No idle browser | No browser was started when no row needed one |
