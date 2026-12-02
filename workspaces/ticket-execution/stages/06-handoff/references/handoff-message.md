@@ -58,6 +58,8 @@ Branch `<branch>` in `<work tree>`, nothing staged or committed. Diff against `<
 
 <Only when "committed, not pushed" in `handoff.md` is not `none`: **Committed, not pushed:** <those files>. They sit in a local commit from an earlier `commit` or a stopped release; `approve` pushes them with the rest.>
 
+<Only when "added after handoff" in `handoff.md` is not `none`: **Added after handoff:** <those files>. They were added or changed after the earlier handoff, then verified in this pass; `approve` releases them with the rest.>
+
 <Only when the plan or intake flagged a conflict between Jira text or comments and a ticket screenshot: **Ticket conflict (a note):** <Jira text or comment says X; the screenshot shows Y>. The change follows <X | Y>. Confirm which is right.>
 
 <Only when plan "Questions" has a `kind: behaviour` question without `answered:`: **Defaults taken (behaviour):** one line each, the question and the default this run took.>
@@ -125,6 +127,7 @@ version: 1
 - port: <port>, pid: <pid>, started by this run: <yes | no>
 - files: <full list from git status, without dev artifacts>
 - committed, not pushed: <git -C <work tree> diff --name-only <start>..HEAD, or none>
+- added after handoff: <paths | none>
 - dev artifacts left out: <list or none>
 - schema.prisma: <from dev-server.json "schema">
 - server check: <alive | restarted, alive | stopped, not answering> at <date time>
@@ -136,5 +139,7 @@ version: 1
 ```
 
 "committed, not pushed": `<start>` is the `- start:` line of `<runs>/<RUN>/07-release/release-record.md` when its current release (the lines above `## Earlier releases`) has a `- pushed: no` line; otherwise write `none` without running git. When it is not `none`, the message gets the **Committed, not pushed** line under the diff lines, so the handoff still shows files already sitting in a local commit.
+
+"added after handoff": on a re-verify after a stage 07 checkpoint, copy the paths of the `- added after handoff:` line of the current release of `release-record.md` when that release has no `- pushed: yes` line; otherwise (no record, no such line, or a pushed release) write `none`. When it is not `none`, the message gets the **Added after handoff** line under the **Committed, not pushed** line.
 
 Stage 07 releases only the version stage 05 verified and stages the paths in "files" and "committed, not pushed" (`../../07-release/references/release-steps.md` "Release range and record").
