@@ -111,7 +111,7 @@ version: 1
 - server: http://localhost:<port> from <app> (<reused | started | not started>)
 - lint: <result> (an ignored JSON or config file is a no-op, not a failure)
 - sign-ins: <N> (add `(1 retry on <page>)` when a page was retried once)
-- result: <N PASS, N FAIL, N NOT VERIFIED>
+- result: <N PASS, N FAIL, N NOT VERIFIED> (when a temporary-override pass ran, append `. Mock pass below: N PASS (mock), N FAIL`)
 - version: v<M> (tree <id>)
 - scope: <rows re-run, new rows included> re-run, <rows carried> carried (<fullReason, the step 1 or 2 reason, or "scoped">)
 
@@ -127,3 +127,5 @@ version: 1
 ```
 
 `Kind` is copied from the plan's checklist row (`change` when the plan has no Kind column). `Verified at` is `v<M>` for every row run in this pass, and the previous value for a carried row. A report with no `Verified at` column (a run from before versions) has no previous version: every row runs.
+
+The `- result:` counts are the primary table only. `tools/evidence_html.py` reads both shapes of the line and counts the mock pass (a heading containing "Mock pass" and its table of `PASS (mock)` or `FAIL (mock)` rows) apart: a mock row never counts in the primary counts.

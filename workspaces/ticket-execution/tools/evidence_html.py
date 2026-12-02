@@ -14,8 +14,10 @@ Checklist counts come only from markdown tables whose header has a "#" and a
 "Result" column, by the first status word of the Result cell; list items and prose
 never count. Tables before the first heading that contains "supplementary", "mock"
 or "pass 2" are the primary pass; each such heading starts a later pass with its own
-counts. The report's first "- result:" line is parsed too, and the page says so when
-it disagrees with the primary table counts.
+counts. A later pass whose heading contains "mock pass" is the mock pass: its rows
+(PASS (mock), FAIL (mock)) count only there, never in the primary counts, and the page
+shows its own "Mock pass:" count line. The report's first "- result:" line is parsed
+too, and the page says so when it disagrees with the primary table counts.
 
 Only real images are embedded: the extension must be an image type, the first bytes
 must match that type, the file must resolve inside the run folder, and it must be
@@ -40,7 +42,7 @@ Prints one JSON object:
    "baselineCount": B (baseline shots), "skipped": K,
    "checklist": {"pass", "fail", "notVerified" (primary table counts),
                  "reported": {"pass", "fail", "notVerified", "passMock", "failMock"} or null,
-                 "laterPasses": [{"heading", "pass", "fail", "notVerified", "rows"}],
+                 "laterPasses": [{"heading", "mock", "pass", "fail", "notVerified", "rows"}],
                  "disagree": true when reported differs from the primary counts}}
 Exit codes: 0 done, 2 the run folder is missing or the file cannot be written.
 """
@@ -245,14 +247,16 @@ def report_summary(report_path, counts=None):
     """{"reported", "laterPasses", "disagree"} for verify-report.md.
 
     reported is parse_result_line's dict or None. laterPasses lists
-    {heading, pass, fail, notVerified, rows} per later-pass heading. disagree is true
+    {heading, mock, pass, fail, notVerified, rows} per later-pass heading, mock true
+    when the heading contains "mock pass". disagree is true
     when reported is not None and its pass, fail or notVerified differs from the
     primary table counts (counts, or parse_checklist's when not given).
     """
     primary, passes = _scan(report_path)
     counts = counts or count_rows(primary)
     reported = parse_result_line(report_path)
-    later = [{"heading": p["heading"], **count_rows(p["rows"]), "rows": p["rows"]} for p in passes]
+    later = [{"heading": p["heading"], "mock": "mock pass" in p["heading"].lower(), **count_rows(p["rows"]),
+              "rows": p["rows"]} for p in passes]
     disagree = reported is not None and any(reported[k] != counts[k] for k in STATUS_KEYS.values())
     return {"reported": reported, "laterPasses": later, "disagree": disagree}
 
@@ -351,6 +355,16 @@ def count_line(counts):
             f'{counts["notVerified"]} not verified.')
 
 
+def mock_line(later, reported):
+    """The mock pass count line; names the result line's mock counts when they differ."""
+    line = (f'Mock pass: {later["pass"]} PASS (mock), {later["fail"]} FAIL (mock), '
+            f'counted apart from the checklist above.')
+    if reported and (reported["passMock"], reported["failMock"]) != (later["pass"], later["fail"]):
+        line += (f' The result line says {reported["passMock"]} PASS (mock), '
+                 f'{reported["failMock"]} FAIL (mock).')
+    return line
+
+
 def row_table(rows):
     out = ["<table>"]
     for r in rows:
@@ -398,6 +412,8 @@ def render(key, before, after, rows, counts, report_text, run_dir, baseline=(), 
                    f'{counts["pass"]} PASS, {counts["fail"]} FAIL, {counts["notVerified"]} NOT VERIFIED.</p>')
     for later in summary.get("laterPasses", []):
         out.append(f'<h3>{esc(later["heading"])}</h3>')
+        if later["mock"]:
+            out.append(f'<p>{mock_line(later, summary.get("reported"))}</p>')
         if later["rows"]:
             out.append(f"<p>{count_line(later)}</p>")
             out += row_table(later["rows"])

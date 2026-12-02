@@ -130,6 +130,32 @@ DISAGREE_REPORT = """# ABC-1 verify
 | 2 | B | screenshot | FAIL | wrong |
 """
 
+MOCK_HEADER = ("| # | Kind | Line | Check | Result | Verified at | Evidence |\n"
+               "|---|------|------|-------|--------|-------------|----------|\n")
+
+MOCK_REPORT = """# ABC-1 verify
+
+version: 1
+
+- server: http://localhost:3000 from /app (reused)
+- lint: exit 0
+- sign-ins: 2
+- result: 1 PASS, 0 FAIL, 2 NOT VERIFIED. Mock pass below: 1 PASS (mock), 1 FAIL
+- version: v1 (tree abc)
+
+""" + MOCK_HEADER + """| 1 | change | A | screenshot 1440 | PASS | v1 | ok |
+| 2 | change | B | screenshot 1440 | NOT VERIFIED | v1 | no data |
+| 3 | change | C | screenshot 1440 | NOT VERIFIED | v1 | no data |
+
+## Mock pass (temporary override, reverted)
+
+- override: code/a.ts:4-5, backup 05-verify/override-backup/a.ts
+- result of the mock pass: 1 PASS (mock), 1 FAIL (mock)
+
+""" + MOCK_HEADER + """| 2 | change | B | screenshot 1440 | PASS (mock) | v1 | ok |
+| 3 | change | C | screenshot 1440 | FAIL (mock) | v1 | wrong |
+"""
+
 NSS28_RESULT = ("- result: 3 PASS, 0 FAIL, 4 NOT VERIFIED (first pass, real data). "
                 "Mock pass below: 7 PASS (mock), 0 FAIL")
 NSS9_RESULT = ('- result: 4 PASS, 0 FAIL, 0 NOT VERIFIED (row 4 PASS covers the screenshot half only; '
@@ -229,9 +255,22 @@ class Checklist(unittest.TestCase):
         self.assertEqual(len(summary["laterPasses"]), 1)
         later = summary["laterPasses"][0]
         self.assertEqual(later["heading"], "Supplementary Pass (temporary mock deals)")
+        self.assertFalse(later["mock"])
         self.assertEqual((later["pass"], later["fail"], later["notVerified"]), (2, 0, 1))
         self.assertEqual([r["status"] for r in later["rows"]], ["PASS", "PASS", "NOT VERIFIED"])
         self.assertEqual(summary["reported"]["passMock"], 2)
+        self.assertFalse(summary["disagree"])
+
+    def test_mock_pass_counted_apart(self):
+        rows, counts, summary = self.parse(MOCK_REPORT)
+        self.assertEqual(counts, {"pass": 1, "fail": 0, "notVerified": 2})
+        self.assertEqual(len(rows), 3)
+        later = summary["laterPasses"][0]
+        self.assertEqual(later["heading"], "Mock pass (temporary override, reverted)")
+        self.assertTrue(later["mock"])
+        self.assertEqual((later["pass"], later["fail"], later["notVerified"]), (1, 1, 0))
+        self.assertEqual(summary["reported"],
+                         {"pass": 1, "fail": 0, "notVerified": 2, "passMock": 1, "failMock": 1})
         self.assertFalse(summary["disagree"])
 
     def test_extra_columns(self):
@@ -324,6 +363,17 @@ class Cli(unittest.TestCase):
         self.assertIn("Content-Security-Policy", text)
         self.assertIsNone(re.search(r'(src|href)="https?://', text))
         self.assertNotIn("<script", text)
+
+    def test_mock_pass_line_on_page(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = make_run(tmp, after=[("a.png", PNG)], report=MOCK_REPORT)
+            code, out = run_main([str(run)])
+            text = Path(out["html"]).read_text()
+        self.assertEqual(code, 0)
+        self.assertIn("1 of 3 passed, 0 failed, 2 not verified.", text)
+        self.assertIn("Mock pass: 1 PASS (mock), 1 FAIL (mock), counted apart from the checklist above.", text)
+        self.assertNotIn("The result line says", text)
+        self.assertEqual(out["checklist"]["laterPasses"][0]["mock"], True)
 
     def test_out_and_key(self):
         with tempfile.TemporaryDirectory() as tmp:

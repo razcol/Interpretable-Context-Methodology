@@ -62,7 +62,7 @@ Branch `<branch>` in `<work tree>`, nothing staged or committed. Diff against `<
 
 <Only when plan "Questions" has a `kind: behaviour` question without `answered:`: **Defaults taken (behaviour):** one line each, the question and the default this run took.>
 
-Checklist: <N> of <M> passed. Report: `<runs>/<RUN>/05-verify/verify-report.md`.
+Checklist: <N> of <M> passed<only when a mock pass ran: (+<K> PASS (mock))>. Report: `<runs>/<RUN>/05-verify/verify-report.md`.
 Before (Baseline) vs. Annotated After, one click: [`evidence.html`](<wslPath>) (Windows: `<wslPath>`; Linux: `<html path>`). Raw files: `<runs>/<RUN>/05-verify/shots/` (after) and `<runs>/<RUN>/03b-baseline/shots/` (before, when present).
 
 Next:
@@ -71,6 +71,8 @@ Next:
 - `commit <KEY>[ on <base>][ as <label>]`: commit only, no push
 - `stop <KEY>[ on <base>][ as <label>]`: stop the server I started
 ```
+
+Checklist: N and M count the primary table only. When `verify-report.md` has a mock pass (its `- result:` line has `Mock pass below: <K> PASS (mock), ...`), the line reads `Checklist: <N> of <M> passed (+<K> PASS (mock)).`; a `FAIL (mock)` row never lowers N. `handoff.md` gives the same count on its `- checklist:` line; an older `handoff.md` has no such line, and no stage reads it.
 
 Include `on <base>` when the run's base differs from the row's Base (or when multiple bases exist for the key), and `as <label>` when the run has a label. `<PR target>` is the root's PR target in `<data-root>/workspaces/ticket-execution/repos.md` when the run's base equals the row's Base, or the run's `<base>` when it is another branch. When the row's PR link is `none` (or cannot be rewritten for the run's `<base>`), the `approve` line reads "commit and push; open the PR into `<PR target>` yourself". When the PR is skipped (`../../../shared/repo-rows.md` "Rules", PR skip, checked in `<work tree>` now), the `approve` line reads "commit and push; no PR, because <the case that holds, in one clause: the base is a commit, the local `<base>` is not on origin, the local `<base>` has <n> commits not on `origin/<base>`, `<branch>` was created from a commit with <m> commits not on `origin/<base>`, or the commit `<branch>` was created from is not recorded>", so the handoff does not promise a link. Stage 07's own check at release decides; this line states what 06 found.
 
@@ -122,6 +124,7 @@ version: 1
 - dev artifacts left out: <list or none>
 - schema.prisma: <from dev-server.json "schema">
 - server check: <alive | restarted, alive | stopped, not answering> at <date time>
+- checklist: <N> of <M> passed, or <N> of <M> passed (+<K> PASS (mock)) when a mock pass ran (same count as the message)
 - evidence: <wslPath> (Linux: <html path>) | not built: <why>
 - ticket conflicts: <one line each, both sides and the side the change followed | none flagged>
 - behaviour defaults: <one line each, every `kind: behaviour` question in plan "Questions" without `answered:`, and the default the run took | none>
