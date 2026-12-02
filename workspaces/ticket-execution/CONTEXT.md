@@ -8,7 +8,7 @@ One Jira ticket becomes reviewed, running work in its local repo, then a pushed 
 |-----------|-------|-------------|
 | Read a ticket | `stages/01-intake/CONTEXT.md` | Ticket, images, comments into files; resolve the repo |
 | Research | `stages/02-research/CONTEXT.md` | Where it lives, siblings, earlier decisions |
-| Plan | `stages/03-plan/CONTEXT.md` | Checklist, files, branch, review URLs, defaults; no stop |
+| Plan | `stages/03-plan/CONTEXT.md` | Checklist, files, branch, review URLs, defaults; stops after 03 only for a behaviour question |
 | Implement or change | `stages/04-implement/CONTEXT.md` | Branch or worktree, the change, lint |
 | Review the diff | `stages/04b-review/CONTEXT.md` | Fresh review against the plan and the repo's rules; read only |
 | Check it | `stages/05-verify/CONTEXT.md` | Browser checks per checklist row |

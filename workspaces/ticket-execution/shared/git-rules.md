@@ -4,7 +4,7 @@ What may happen to a repo, and when. This file is the only home for these rules.
 
 ## The stop
 
-After stage 06 the run stops for your review of the running app. Only `approve <KEY>`, `commit <KEY>`, or `change <KEY>: ...` crosses it. "Prepare", "review", "assist", "looks good", and "continue" do not. Stages 01 to 05 do not stop for review. A question in `plan.md` names a default, and the run takes that default. The branch and the edits happen in stage 04, before you look. Nothing is staged, committed, or pushed before the stop.
+The run stops after stage 03 when the plan has an unanswered behaviour question; only `answer <KEY>: ...` crosses that stop. After stage 06 the run stops for your review of the running app; only `approve <KEY>`, `commit <KEY>`, or `change <KEY>: ...` crosses it. "Prepare", "review", "assist", "looks good", and "continue" cross neither stop. Apart from the stop after 03, stages 01 to 05 do not stop for review. A question without `kind: behaviour` names a default, and the run takes it. The branch and the edits happen in stage 04, before you look. Nothing is staged, committed, or pushed before the stop.
 
 ## Allowed per stage
 

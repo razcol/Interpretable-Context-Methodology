@@ -20,6 +20,7 @@ A change pass (`change <KEY> [on <base>] [as <label>]: ...`) rewrites 04, 04b, 0
 
 List each `<RUN>` folder under `<runs>/` that has `01-intake/`. Read `run.json` when present to show the label: Jira key, base, and approach label when present (for example `ABC-8 (dev, shared-checkbox)`). For each run, a stage is COMPLETE when its main file exists (`intake.md`, `research.md`, `plan.md`, `baseline-record.md`, `implement-record.md`, `review.md`, `verify-report.md`, `handoff.md`, `release-record.md`), otherwise PENDING. Show the waiting state in words:
 
+- `plan.md` with an unanswered `kind: behaviour` question and no `implement-record.md`: "03 waiting for your answers". This wins over the next line.
 - `plan.md` and no `implement-record.md`: "04 not started" (an interrupted run, not waiting on you). `baseline-record.md` is optional for this line: a `skipped` baseline counts as COMPLETE, and a missing one on a run that came before stage 03b is not an error.
 - `verify-report.md` and no `review.md`: 04b reads "not run (older run)".
 - `handoff.md` newer than any `release-record.md`: "06 waiting for your review", followed by the URLs from `handoff.md` and whether the server still answers (`tools/dev_server.py status --app-root <app root>`). This wins over the next line, because a re-verify writes a newer `handoff.md` while the record still says checkpoint waiting.

@@ -2,12 +2,14 @@
 
 version: 1
 
-Write the plan stage 04 will follow: scope, files, branch, work tree, the acceptance checklist with how each line is checked, and the review URLs. Do not stop for review.
+Write the plan stage 04 will follow: scope, files, branch, work tree, the acceptance checklist with how each line is checked, and the review URLs. Do not stop for review; the orchestrator stops the run after 03 when a `kind: behaviour` question has no `answered:`.
 
 ## Inputs
 
 | Source | File/Location | Section/Scope | Why |
 |--------|--------------|---------------|-----|
+| You | `answer <KEY> ...: <text>` | The text | Answers to the plan's behaviour questions |
+| Stage 03 | `<runs>/<RUN>/03-plan/plan.md` | Full file (on answer) | The plan the answers apply to |
 | Stage 01 | `<runs>/<RUN>/01-intake/intake.md` | Full file | Acceptance, root, gaps |
 | Stage 02 | `<runs>/<RUN>/02-research/research.md` | Full file | Paths, siblings, tree state |
 | Shape | `references/plan-shape.md` | Full file | `plan.md` sections and rules |
@@ -19,7 +21,7 @@ Write the plan stage 04 will follow: scope, files, branch, work tree, the accept
 ## Process
 
 1. The record's first line is `version: 1`. Pick the branch name and the work tree from the repo row, the tree state in `research.md`, and "Rules" in `../../shared/repo-rows.md`. When `<RUN>` is `<KEY>--<tail>`, append `--<tail>` to the branch name built from the row pattern, and append `--<tail>` to the worktree's last path component unless it already ends with `--<tail>`. A labeled run (`as <label>`) always uses a worktree. A re-run keeps the branch already written in this run's `plan.md`; never reuse a branch recorded in another run of the same ticket.
-2. Write `plan.md` as `references/plan-shape.md` says, copying `research.md` "base ref" (`origin/<base>` when it has none). When `research.md` says `code read at: <base ref>`, read existing files at the base as `../../shared/repo-rows.md` "Code read at the base" says. Only what the acceptance lines need. Every question includes the default this run will take. When the Jira text or a comment disagrees with a ticket screenshot (casing, copy, numbers), flag it in the plan: a "conflict" line under "Questions" naming both sides and the default this run follows. Do not settle it silently. Stage 06 reads that line and surfaces it in `handoff.md`.
+2. Write `plan.md` as `references/plan-shape.md` says, copying `research.md` "base ref" (`origin/<base>` when it has none). When `research.md` says `code read at: <base ref>`, read existing files at the base as `../../shared/repo-rows.md` "Code read at the base" says. Only what the acceptance lines need. Every question includes the default this run will take. When the Jira text or a comment disagrees with a ticket screenshot (casing, copy, numbers), flag it in the plan: a "conflict" line under "Questions" naming both sides and the default this run follows. Do not settle it silently. Stage 06 reads that line and surfaces it in `handoff.md`. On `answer`, start from the existing `plan.md`: apply each answer (Change, Files, Not doing, checklist), mark its question `answered:` (`references/plan-shape.md` "Questions"), change nothing else, and keep the order of "Questions".
 3. Run the audit. Fix and rewrite until it passes.
 4. Return the path to `plan.md` and each audit row. Do not create the branch. Do not open stage 04. Do not wait for an edit.
 
