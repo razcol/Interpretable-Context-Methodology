@@ -160,7 +160,7 @@ This table is for the subagent of that stage. The orchestrator loads this file a
 
 | Stage | Load These | Do NOT Load |
 |-------|-----------|-------------|
-| 01 | Its CONTEXT and reference, `shared/tools.md` "intake.py", `<data-root>/workspaces/ticket-execution/repos.md`, `shared/repo-rows.md`, the jira-research SKILL sections named | The repo's code, later stages |
+| 01 | Its CONTEXT and reference, `shared/tools.md` "intake.py", `<data-root>/workspaces/ticket-execution/repos.md`, `shared/repo-rows.md`, `shared/run-records.md` "Identities", the jira-research SKILL sections named | The repo's code, later stages |
 | 02 | Its CONTEXT and reference, the key's `intake.md` and images, this run's earlier `research.md` base line, `shared/repo-rows.md` "Base forms", `shared/git-rules.md`, `shared/tools.md` "Permissions" and "Writing records", the wp-graphql SKILL sections named | Other keys' records, later stages, the wp-graphql script, store and cache |
 | 03 | Its CONTEXT and reference, the key's `intake.md` and `research.md`, this run's `plan.md` (on `answer`), `<data-root>/workspaces/ticket-execution/repos.md`, `shared/repo-rows.md`, `shared/git-rules.md`, `shared/tools.md` "Writing records" | Tool internals, later stages |
 | 03b | Its CONTEXT and reference, the key's `plan.md` and `intake.md`, `shared/git-rules.md`, `shared/tools.md`, `stages/04-implement/references/work-tree.md`, `stages/05-verify/references/verify-steps.md` "Run ports and browser" and "Pages behind a login", `<data-root>/workspaces/ticket-execution/repos.md` "Test logins" and "Notes", `shared/repo-rows.md` "Test logins", the browser-cdp SKILL sections named | Stage 01 and 02 references, stage 05 to 07 records, the secrets file |

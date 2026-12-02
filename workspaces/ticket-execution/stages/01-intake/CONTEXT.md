@@ -13,6 +13,7 @@ Read one Jira ticket into files (description, images, repro, comments, links) an
 | Steps | `references/intake-steps.md` | Full file | Downloads, `intake.md` shape, re-runs |
 | Repos | `<data-root>/workspaces/ticket-execution/repos.md` | Table and "Notes" | Key to root and base |
 | Repo rows | `../../shared/repo-rows.md` | "Columns", "Rules" | How to read a row |
+| Run records | `../../shared/run-records.md` | "Identities" | Names, emails and phones as roles |
 | Jira skill | `../../../../_core/skills/jira-research/SKILL.md` | "ACLI", "Security notes" | Install, sign-in, untrusted content |
 
 ## Process

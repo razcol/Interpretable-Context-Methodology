@@ -25,6 +25,10 @@ Whenever stage 05 or 06 starts and its main file exists (a change pass, the FAIL
 
 A stage that a rule, permission or missing access stops (blocked, not failed: `../../../_core/skills/subagent-orchestration/SKILL.md` section 6) writes `- blocked: <rule or access>` in its record, one line that names the rule or the access it lacks, and returns `blocked: <the same words>`. A stage whose steps already write a `- status: blocked (...)` line (05) keeps that line and adds the `- blocked:` line. A stage that failed twice may leave no record, and the orchestrator writes no files, so for a failed or missing record only the orchestrator's one-line reason carries why (`CLAUDE.md` "Orchestrator" step 3).
 
+## Identities
+
+Names, emails and phone numbers copied from tickets or images into run records are replaced with roles: `<customer>` (an end customer the ticket or an image shows), `<agent>` (staff who serve that customer, for example a dealer or call-centre agent) and `<reviewer>` (the reporter, a commenter, QA or anyone else on the team). A comment source tag reads `(comment <role> <date>)`. This holds for every record a stage writes from `intake.md` on; `issue.json` and `ticket.md` stay as `intake.py` writes them, so the raw ticket keeps the names when one is needed later.
+
 ## How `status` works
 
 List each `<RUN>` folder under `<runs>/` that has `01-intake/`. Read `run.json` when present to show the label: Jira key, base, and approach label when present (for example `ABC-8 (dev, shared-checkbox)`). For each run, a stage is COMPLETE when its main file exists (never a file in `history/`; `intake.md`, `research.md`, `plan.md`, `baseline-record.md`, `implement-record.md`, `review.md`, `verify-report.md`, `handoff.md`, `release-record.md`, `feedback-record.md`), otherwise PENDING. Show the waiting state in words:

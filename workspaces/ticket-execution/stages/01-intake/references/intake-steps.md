@@ -15,7 +15,7 @@ Without the file, `ticket.md` shows `[image: <name>, not downloaded]` where each
 
 ## intake.md
 
-Written by the agent after reading `ticket.md` and the images. English. Hebrew ticket text keeps its original wording in quotes where a word matters (a label, a heading, a button text).
+Written by the agent after reading `ticket.md` and the images. English. Hebrew ticket text keeps its original wording in quotes where a word matters (a label, a heading, a button text). Names, emails and phone numbers from the ticket or the images are written as roles (`../../../shared/run-records.md` "Identities").
 
 ```markdown
 # <KEY> intake
@@ -36,7 +36,7 @@ Written by the agent after reading `ticket.md` and the images. English. Hebrew t
 <Steps from the ticket, or "none in the ticket". For a bug with no steps, write the steps the description implies and mark them "inferred".>
 
 ## Acceptance
-<Numbered list. Every concrete requirement from the description, the images and the comments, one per line, each tagged with its source: (description), (image <file>), (comment <author> <date>). Later comments win over earlier text; say so on the line when they conflict.>
+<Numbered list. Every concrete requirement from the description, the images and the comments, one per line, each tagged with its source: (description), (image <file>), (comment <role> <date>), with `<role>` one of `<customer>`, `<agent>`, `<reviewer>`. Later comments win over earlier text; say so on the line when they conflict.>
 
 ## Images
 <One line per image: file, what it shows (desktop or mobile, which part), then either the Acceptance line numbers that cite it or 'carries no requirement: <why>'. Or "none".>
