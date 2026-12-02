@@ -4,7 +4,7 @@ What may happen to a repo, and when. This file is the only home for these rules.
 
 ## The stop
 
-The run stops after stage 03 when the plan has an unanswered behaviour question; only `answer <KEY>: ...` crosses that stop. After stage 06 the run stops for your review of the running app; only `approve <KEY>`, `commit <KEY>`, or `change <KEY>: ...` crosses it. "Prepare", "review", "assist", "looks good", and "continue" cross neither stop. Apart from the stop after 03, stages 01 to 05 do not stop for review. A question without `kind: behaviour` names a default, and the run takes it. The branch and the edits happen in stage 04, before you look. Nothing is staged, committed, or pushed before the stop.
+The run stops after stage 03 when the plan has an unanswered behaviour question; only `answer <KEY>: ...` crosses that stop. After stage 06 the run stops for your review of the running app; only `approve <KEY>`, `commit <KEY>`, `change <KEY>: ...`, or `feedback <KEY>: ...` (the PR comments you pasted) crosses it. "Prepare", "review", "assist", "looks good", and "continue" cross neither stop. Apart from the stop after 03, stages 01 to 05 do not stop for review. A question without `kind: behaviour` names a default, and the run takes it. The branch and the edits happen in stage 04, before you look. Nothing is staged, committed, or pushed before the stop.
 
 ## Allowed per stage
 
@@ -16,6 +16,7 @@ The run stops after stage 03 when the plan has an unanswered behaviour question;
 | 05 | Run lint, the dev server and the browser; a temporary override under `stages/05-verify/references/verify-steps.md` "Temporary override", reverted before the stage returns; `tools/version_snapshot.py take` (no `--record`) and `diff` | Same as 04, and no other code edit (a fix is a new stage 04 assignment) |
 | 06 | Run the dev server and the browser; `tools/version_snapshot.py take` (no `--record`) and `diff` | Same as 04, and no code edits (a fix is a new stage 04 assignment) |
 | 07 | `git add` of the reviewed files, `commit`, `push -u origin <branch>`, `tools/version_snapshot.py take`, `diff` and `clean` | `--force`, `amend`, PR API calls, Jira writes |
+| 08 | Read files, `git log`, `git show`, `git diff` | Same as 04, and no code edits, no dev server, no browser |
 
 Force-push and amend run only when you type those words for that key. Amend means the file is gone from the commit as if it was never there.
 

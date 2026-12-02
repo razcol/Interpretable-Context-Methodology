@@ -31,7 +31,7 @@ Write records with the Write or StrReplace tool. When a write is refused, read t
 When the chat's root is outside this workspace (usually the app repo), the Write tool cannot reach the data root. Write the record with `tools/write_record.py` instead:
 
 ```bash
-python3 <ws>/tools/write_record.py --stage <01..07|04b> --key <KEY> [--run <RUN>] [--record review.json] <<'RECORD'
+python3 <ws>/tools/write_record.py --stage <01..08|04b> --key <KEY> [--run <RUN>] [--record review.json] <<'RECORD'
 <full record text>
 RECORD
 ```

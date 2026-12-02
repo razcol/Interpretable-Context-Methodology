@@ -14,6 +14,7 @@ Hand you the work ready to review: the app running on the changed code, the exac
 | Stage 04b | `<runs>/<RUN>/04b-review/review.json`, when it exists | "verdict", "reviewedTo", open "findings", "behaviourChange" | The review line and every open finding in the message and `handoff.md` (`references/handoff-message.md`); no file means no review ran |
 | Stage 03b | `<runs>/<RUN>/03b-baseline/baseline-record.md`, when it exists | "branch" | The branch point for PR skip case 4 |
 | Stage 07 | `<runs>/<RUN>/07-release/release-record.md` | "start", "pushed" (when it exists) | Files already committed |
+| Stage 08 | `<runs>/<RUN>/08-pr-feedback/feedback-record.md` | "Questions", "Proposed review rules" (on a feedback pass) | Named in the message |
 | Stage 03 | `<runs>/<RUN>/03-plan/plan.md` | "base", "base ref", "Review URLs", "Acceptance checklist" | Diff base, where to look and what for |
 | Message | `references/handoff-message.md` | Full file | URL rules, message and `handoff.md` shape |
 | Tools | `../../shared/tools.md` | "run_claim.py", "dev_server.py", "review_urls.py", "Writing records" | The run's ports, server check, changed files to routes |

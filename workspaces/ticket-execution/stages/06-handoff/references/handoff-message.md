@@ -62,6 +62,8 @@ Branch `<branch>` in `<work tree>`, nothing staged or committed. Diff against `<
 
 <Only when plan "Questions" has a `kind: behaviour` question without `answered:`: **Defaults taken (behaviour):** one line each, the question and the default this run took.>
 
+<Only on a feedback pass, when `08-pr-feedback/feedback-record.md` "Questions" or "Proposed review rules" is not `none`: **PR feedback:** questions: <each `- <n>: <question>`, or none>; proposed review rules (copy one into `review-rules/<repo>.md` to keep it): <each bullet, or none>.>
+
 Review: <APPROVED | CHANGES_REQUESTED> at <reviewedTo><only when findings are open: ; open: one line each, `<severity> <fileLine>: <problem>`> | Review: not run (older run)
 
 Checklist: <N> of <M> passed<only when a mock pass ran: (+<K> PASS (mock))>. Report: `<runs>/<RUN>/05-verify/verify-report.md`.

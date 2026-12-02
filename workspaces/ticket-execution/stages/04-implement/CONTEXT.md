@@ -20,13 +20,14 @@ Make the planned change on the planned branch and work tree. Nothing is staged, 
 | Repo rows | `../../shared/repo-rows.md` | "Lint", "Format", "Opted-in rules", "Review rules" | Lint and format rules, `none`; how a repo opts in; where the lint files live |
 | Review rules | `<data-root>/workspaces/ticket-execution/review-rules/` | `global.lint.json`, `<repo>.lint.json` | Extra lint rules |
 | You | `change <KEY> [on <base>] [as <label>]: <text>` | The text | What to change in a change pass |
+| Stage 08 | `<runs>/<RUN>/08-pr-feedback/feedback-record.md` | "Accepted" (on a feedback pass) | The change text |
 | Records | `../../shared/tools.md` | "Writing records", "run_claim.py", "extra_lint.py", "dev_server.py", "version_snapshot.py" | How to write this stage's record when the chat is rooted in the app repo; the work-tree claim; the extra lint, install and version commands |
 
-Do not read stage 05, 06 or 07 records, contexts or references. This stage's inputs are the rows above.
+Do not read stage 05, 06 or 07 records, contexts or references. This stage's inputs are the rows above; the Stage 08 row is its one later-stage read.
 
 ## Process
 
-1. Read `plan.md` as written, including each default under "Questions". On a change pass, also read the change text in the assignment. Do not ask which word started the run.
+1. Read `plan.md` as written, including each default under "Questions". On a change pass, also read the change text in the assignment; on a feedback pass it is `feedback-record.md` "Accepted" (the Stage 08 row). Do not ask which word started the run.
 2. Claim the work tree and branch for this run, then set them up as `plan.md` says, with the commands in `references/work-tree.md` ("Claim" first). Write the branch and path into `implement-record.md` first. When stage `03b-baseline` already claimed and created the work tree and branch (`<runs>/<RUN>/03b-baseline/baseline-record.md` exists and its `status` is `captured`), reuse them: read that record for the branch, work tree and app root, confirm the claim still holds with `run_claim.py target --key <RUN>` (same path, root and branch), and do not create them again. A `skipped` record changes nothing here. Its dev server may already run on this app root; stage 05 reuses it.
    On a `record only` assignment, after this step run only `references/work-tree.md` "Record-only pass", then step 7.
 3. Make the change file by file in the plan's order. Follow the repo's own patterns (the sibling and nearby files in `research.md`), not general habits. Do not add a `.gql` selection for a WordPress name that `research.md` does not list under `present` in an `ok: true` live block on the run's root, even when the plan names it; list it under "Deviations".

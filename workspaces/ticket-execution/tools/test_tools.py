@@ -818,6 +818,25 @@ class WriteRecordTests(unittest.TestCase):
             self.assertFalse(data["ok"])
         self.assertFalse(Path(self.runs, "ABC-1", "04b-review", "review.json").exists())
 
+    def test_feedback_stage_default_and_comments_record(self):
+        Path(self.ws, "stages", "08-pr-feedback").mkdir(parents=True)
+        folder = Path(self.runs, "ABC-1", "08-pr-feedback")
+        record = "version: 1\n\n## Verdicts\n\n## Accepted\n\nnone\n"
+        code, data = self.write("08", "ABC-1", record)
+        self.assertEqual(code, 0, data)
+        self.assertEqual(Path(data["path"]), folder / "feedback-record.md")
+        self.assertEqual((folder / "feedback-record.md").read_text(), record)
+        comments = "version: 1\n- source: pasted in the feedback trigger\n\n1. Use the shared button.\n"
+        code, data = self.write("08", "ABC-1", comments, "--record", "comments.md")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(Path(data["path"]), folder / "comments.md")
+        self.assertEqual((folder / "comments.md").read_text(), comments)
+        code, data = self.write("08", "ABC-1", comments.replace("version: 1\n", ""), "--record", "comments.md")
+        self.assertEqual(code, 3)
+        self.assertFalse(data["ok"])
+        self.assertEqual((folder / "comments.md").read_text(), comments)
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["comments.md", "feedback-record.md"])
+
     def test_unknown_record_name_is_refused(self):
         Path(self.ws, "stages", "04b-review").mkdir(parents=True)
         for stage, name in (("04b", "plan.md"), ("04b", "../review.json"), ("05", "review.json"), ("05", "other.md")):

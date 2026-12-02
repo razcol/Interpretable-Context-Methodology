@@ -2,13 +2,14 @@
 """Write one stage's record when the Write tool cannot reach the data root (a chat rooted in the app repo).
 
 Usage:
-  write_record.py --stage <01..07, 03b or 04b> --key <KEY> [--run <RUN>] [--record <name>] [--data-root DIR] < record
+  write_record.py --stage <01..08, 03b or 04b> --key <KEY> [--run <RUN>] [--record <name>] [--data-root DIR] < record
 
 The record text comes from stdin. There is no record path argument: the target is
 <data root>/workspaces/ticket-execution/runs/<RUN>/<NN-name>/<record>, with the record
 name taken from the stage's list (the table in shared/run-records.md; stage 03b writes
 <RUN>/03b-baseline/baseline-record.md). `--record` picks a name from that list and
-defaults to its first; stage 04b has review.md (default) and review.json. `--run` defaults to `--key`. When `--run`
+defaults to its first; stage 04b has review.md (default) and review.json, stage 08
+feedback-record.md (default) and comments.md. `--run` defaults to `--key`. When `--run`
 contains `--`, the part before the first `--` must equal `--key`. The data root is what
 _core/data-root/data_root.py resolve prints for this ai-system checkout (--data-root
 overrides it, for tests). The folder is created when missing, and the whole file is
@@ -43,6 +44,7 @@ RECORDS = {
     "05": ("05-verify", ("verify-report.md",)),
     "06": ("06-handoff", ("handoff.md",)),
     "07": ("07-release", ("release-record.md",)),
+    "08": ("08-pr-feedback", ("feedback-record.md", "comments.md")),
 }
 KEY_RE = re.compile(r"[A-Z][A-Z0-9]+-\d+")
 RUN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -86,10 +88,10 @@ def contained(folder, target):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--stage", required=True, help="stage id: two digits, 01 to 07, 03b (baseline) or 04b (review)")
+    ap.add_argument("--stage", required=True, help="stage id: two digits, 01 to 08, 03b (baseline) or 04b (review)")
     ap.add_argument("--key", required=True, help="Jira key, for example NSS-8")
     ap.add_argument("--run", help="run id folder (default: --key; when suffixed with '--', prefix must match --key)")
-    ap.add_argument("--record", help="record name from the stage's list (default: its first; 04b: review.md or review.json)")
+    ap.add_argument("--record", help="record name from the stage's list (default: its first; 04b: review.md or review.json; 08: feedback-record.md or comments.md)")
     ap.add_argument("--data-root", help="data checkout to write into (default: data_root.py resolve)")
     args = ap.parse_args()
 

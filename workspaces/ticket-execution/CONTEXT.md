@@ -14,6 +14,7 @@ One Jira ticket becomes reviewed, running work in its local repo, then a pushed 
 | Check it | `stages/05-verify/CONTEXT.md` | Browser checks per checklist row |
 | Hand it over | `stages/06-handoff/CONTEXT.md` | Running app, URLs, diff summary; stop |
 | Release | `stages/07-release/CONTEXT.md` | Commit, push, PR link after approval |
+| PR feedback | `stages/08-pr-feedback/CONTEXT.md` | One verdict per pasted PR comment; no code edits |
 
 ## Shared Resources
 
