@@ -27,8 +27,9 @@ Check each acceptance line in the running app with a headless browser, and recor
 1. Start or reuse the dev server for the app root (`dev_server.py up` reuses the one `03b-baseline` started when it still runs on the same `<app>`) as `references/verify-steps.md` "Server" says. When lint was deferred, run it now. `eslint` reporting a JSON or config file (for example `He.json`) as ignored, or printing no output for it, is an expected no-op, not a failure (`references/verify-steps.md` "Lint").
 2. Start the headless browser only when a row remains: the run's own profile and port (`references/verify-steps.md` "Run ports and browser"), or reuse it when it already runs.
 3. For each remaining row, run its check on its URL at its widths in a fresh browser context. One `interact.js` call covers every remaining row on the same page and width. For a page behind a login, that context signs in only through the root's steps file (`references/verify-steps.md` "Pages behind a login"). Send a form only as "Form submits" says. For each UI-changing row, name the screenshot like its baseline (`row<N>__<W>x<H>`) and pass annotations on only the changed region (`references/verify-steps.md` "Annotated screenshots"). Open every screenshot and compare it with its `03b-baseline/shots/` match (when present) and with the ticket image. Console and page errors: on a page behind a login, take `consoleErrors` from that page's sign-in call, and do not run `capture.js` there. On a page with no login, run `capture.js` once per review URL. Errors never add a sign-in call. One exception: retry a page and width once, at most, whatever the cause, when its single sign-in call aborts on an overlay or selector error before it read any evidence (`references/verify-steps.md` "Pages behind a login"), or when the lack of data shows only after the call (reported `1 retry on <page>, other data`, `references/verify-steps.md` "Before NOT VERIFIED"), instead of leaving its rows NOT VERIFIED.
-4. Write `verify-report.md`. Write only inside `<runs>/<RUN>/05-verify/`: no `/tmp/*.json` scratch files (keep temporary JSON in that folder or pass it inline), and no append to `log/browser-cdp/LOG.md` (stage 05 workers do not write skill logs).
-5. On any FAIL caused by the change, keep the rows in the report. Do not edit code and do not open stage 04.
+3a. After step 3, for each row that is NOT VERIFIED for lack of data and has a mock point in its plan row or a Notes line, run `references/verify-steps.md` "Temporary override", then its revert check, before step 4. Never run it without a named mock point. When the revert check still fails, write the report and return `blocked: override not reverted`.
+4. Write `verify-report.md`. Write only inside `<runs>/<RUN>/05-verify/`, except the mock-point files of step 3a (`references/verify-steps.md` "Write scope"): no `/tmp/*.json` scratch files (keep temporary JSON in that folder or pass it inline), and no append to `log/browser-cdp/LOG.md` (stage 05 workers do not write skill logs).
+5. On any FAIL caused by the change, keep the rows in the report. Do not edit code (except step 3a) and do not open stage 04.
 6. Stop the browser. Leave the dev server running. Return the report path and each audit row. Do not open stage 06.
 
 ## Audit
@@ -44,10 +45,11 @@ Check each acceptance line in the running app with a headless browser, and recor
 | Errors | New console or page errors on the review URLs are listed. On a page behind a login they come from the sign-in call's `consoleErrors`. A `capture.js` result for that page is not evidence |
 | Clean | Browser stopped; dev server running; `git diff --cached` still empty |
 | No idle browser | No browser was started when no row needed one |
-| Sign-ins | The number of sign-in calls equals the number of distinct page and width pairs among the rows that needed a browser. A page and width may add at most one retry: after a first call that aborted before reading evidence (`sign-ins: N (1 retry on <page>)`), or for other data (`sign-ins: N (1 retry on <page>, other data)`) |
+| Sign-ins | The number of sign-in calls equals the number of distinct page and width pairs among the rows that needed a browser. A page and width may add at most one retry: after a first call that aborted before reading evidence (`sign-ins: N (1 retry on <page>)`), or for other data (`sign-ins: N (1 retry on <page>, other data)`). Calls of the mock pass (step 3a) count apart, one per page and width |
+| Override reverted | No override ran, or cmp matched and equals is true |
 | Version | The tree at start equals implement-record.md version |
 | Scope | Every row is run at this version or carried with the version and reason |
-| Write scope | Every file written is under `<runs>/<RUN>/05-verify/`. No `/tmp/*.json`, no `log/browser-cdp/LOG.md` entry |
+| Write scope | Every file written is under `<runs>/<RUN>/05-verify/`, except the mock-point files of step 3a, restored before return (`references/verify-steps.md` "Write scope"). No `/tmp/*.json`, no `log/browser-cdp/LOG.md` entry |
 
 ## Outputs
 

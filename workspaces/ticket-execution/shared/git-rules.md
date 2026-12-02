@@ -12,7 +12,8 @@ After stage 06 the run stops for your review of the running app. Only `approve <
 |-------|---------|-------|
 | 01 to 03 | Read files, `git log`, `git show`, `git diff`, `git fetch`, and the read-only `git grep`, `git ls-tree`, `git cat-file -e` and `git rev-parse` (`shared/repo-rows.md` "Base forms"). Stage 02 may also run the wp-graphql commands named in its rules. Those commands write nothing under the root | Any edit under the root, branch, checkout, worktree |
 | 04 | `git fetch`, create the branch and work tree named in `plan.md`, edit files, the package install from `dev_server.py install`, `tools/version_snapshot.py take --record` (a temporary index and a private ref; your index, stash and branch are untouched, and no commit lands on the branch) | `git add`, `stash`, `commit`, `amend`, `reset`, `rebase`, `push`, PR API calls |
-| 05, 06 | Run lint, the dev server and the browser, `tools/version_snapshot.py take` (no `--record`) and `diff` | Same as 04, and no code edits (a fix is a new stage 04 assignment) |
+| 05 | Run lint, the dev server and the browser; a temporary override under `stages/05-verify/references/verify-steps.md` "Temporary override", reverted before the stage returns; `tools/version_snapshot.py take` (no `--record`) and `diff` | Same as 04, and no other code edit (a fix is a new stage 04 assignment) |
+| 06 | Run the dev server and the browser; `tools/version_snapshot.py take` (no `--record`) and `diff` | Same as 04, and no code edits (a fix is a new stage 04 assignment) |
 | 07 | `git add` of the reviewed files, `commit`, `push -u origin <branch>`, `tools/version_snapshot.py take`, `diff` and `clean` | `--force`, `amend`, PR API calls, Jira writes |
 
 Force-push and amend run only when you type those words for that key. Amend means the file is gone from the commit as if it was never there.

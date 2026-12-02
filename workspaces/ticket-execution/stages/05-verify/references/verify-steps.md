@@ -22,7 +22,7 @@ Run this first, before any server and before step 0's early return, so every rep
 
 ## Write scope
 
-Everything this stage writes goes under `R` (`<runs>/<RUN>/05-verify/`). Do not write `/tmp/*.json` scratch files: pass JSON inline (`--steps '[...]'`) or keep a temporary file inside `R`. Stage 05 workers do not append to `log/browser-cdp/LOG.md` or any other skill log; the orchestrator owns logs.
+Everything this stage writes goes under `R` (`<runs>/<RUN>/05-verify/`). One exception: the mock-point files of step 3a, edited in the work tree and restored before the stage returns ("Temporary override"); their backup stays under `R`. Do not write `/tmp/*.json` scratch files: pass JSON inline (`--steps '[...]'`) or keep a temporary file inside `R`. Stage 05 workers do not append to `log/browser-cdp/LOG.md` or any other skill log; the orchestrator owns logs.
 
 ## Lint
 
@@ -115,6 +115,18 @@ Before marking a row NOT VERIFIED for lack of data (no record in the state the r
 - When the lack of data shows only after the call, one more call for that page and width is allowed, with other records. Record it as `sign-ins: N (1 retry on <page>, other data)`.
 - A page and width gets at most one retry, whatever the cause (an aborted call, "Pages behind a login", or other data); the report names the cause. When the retry also finds no usable record, the row is NOT VERIFIED, naming the missing data and the records tried.
 
+## Temporary override
+
+Stage 05 step 3a. It applies to a row that is still NOT VERIFIED for lack of data after "Before NOT VERIFIED" and has a mock point: its plan row's Check ends with `; mock point: <file>`, or a `repos.md` Notes line `- <repo> mock point: <file>: <what it overrides>` names one. Never run it without a named mock point.
+
+1. Change only the files named as mock points (existing files in the work tree). Before the first edit, copy each one to `R/override-backup/<its path in the work tree>`. Do not stage, install or change any other file.
+2. Make the smallest edit that gives the row its data and run the row's check as in "Checks", at its page and widths, with its screenshots in `R/shots/mock/`. Its sign-in calls (one per page and width) are counted apart from the report's `- sign-ins:` line. The row stays NOT VERIFIED in the primary table; the mock pass table gives it `PASS (mock)` or `FAIL (mock)`. A `FAIL (mock)` row never starts the FAIL loop (`../../../CLAUDE.md` "Orchestrator"), and stage 07 lists both labels as waiver items.
+3. Revert before step 4: copy each backup back over its file. The revert check passes only when `cmp <file> <backup>` matches for every file and `V take $A --compare-tree <the tree from "Version and scope" step 1>` exits 0 with `"equals": true` (the shared exclusion list applies). Any other exit, or `equals` other than `true`, counts as not reverted.
+4. When the check fails, copy the backups back once and check again. When it still fails, write `- override: NOT REVERTED: <files>` (the `cmp` mismatches and what `V diff $A --from-tree <that tree> --to worktree` lists) and `- status: blocked (override not reverted: <files>)`, turn every `PASS (mock)` row into NOT VERIFIED with "override not reverted", keep `R/override-backup/`, and return `blocked: override not reverted`.
+5. Delete `R/override-backup/` only after the check passes.
+
+On a scoped re-verify ("Version and scope" step 2) no mock row is carried: `reverify_scope.py` reads only the primary table, and step 3a runs again for every NOT VERIFIED row it applies to.
+
 ## Report
 
 `R/verify-report.md`:
@@ -134,6 +146,16 @@ version: 1
 | # | Kind | Line | Check | Result | Verified at | Evidence |
 |---|------|------|-------|--------|-------------|----------|
 | 1 | change | <line> | screenshot 1440, 375 | PASS | v<M> | `shots/row1__1440x900.png` (annotations applied: true), vs baseline `03b-baseline/shots/row1__1440x900.png`: <difference>; matches image-2026...png except <...> |
+
+## Mock pass (temporary override, reverted)
+<Only when step 3a ran.>
+
+- override: <file:lines>, backup <05-verify/override-backup/...> (or `NOT REVERTED: <files>`, "Temporary override" step 4)
+- result of the mock pass: N PASS (mock), N FAIL (mock)
+
+| # | Kind | Line | Check | Result | Verified at | Evidence |
+|---|------|------|-------|--------|-------------|----------|
+| 2 | change | <line> | screenshot 1440 | PASS (mock) | v<M> | override <file:lines>: <what it set>; `shots/mock/row2__1440x900.png` ... |
 
 ## Console and page errors
 <New errors per URL, or none.>

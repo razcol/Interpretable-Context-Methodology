@@ -20,6 +20,7 @@ Rules that belong to one key or repo. Each adds to the generic rules in `shared/
 - Siblings: <repos that share one structure, where a feature often exists in one before another>. <Repos to leave out of a cross-repo survey unless you name them.>
 - <repo name> shared package: <installed package to search for helpers even when this repo is left out of the sibling survey>.
 - <repo name> re-verify scope: global <globs ...>; dynamic <globs ...>
+- <repo name> mock point: <file>: <what it overrides> (stage 05 may override this file when test data cannot reach a row; `stages/05-verify/references/verify-steps.md` "Temporary override")
 
 ## Lint
 
