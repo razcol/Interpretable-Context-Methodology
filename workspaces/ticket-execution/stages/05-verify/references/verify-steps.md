@@ -64,6 +64,8 @@ Run it as a background shell command with no sandbox and full network, then wait
 
 Use `--timeout 60000` on the first call to a page; the first compile takes about 30 seconds. Heights for widths: 1920x1080, 1440x900, 1100x800, 768x1024, 375x812.
 
+Extra widths: besides the plan's widths, check one width between each adjacent pair of breakpoints the changed styles use, plus one below the lowest and one above the highest when the plan's widths do not cover them. Read the breakpoints from the changed code (for example the theme's breakpoint values or the media queries in the changed files). An extra width uses the height of the nearest listed width above it (above 1920, use 1080). Check an extra width against the acceptance line only (the change and keep rules below do not apply), and write Evidence `extra width, no baseline` with the file and width.
+
 Change and keep rows, only when `plan.md`'s checklist has a `Kind` column (a plan without one keeps the rules above and in "Annotated screenshots"). Open each after-shot and its baseline `03b-baseline/shots/row<N>__<W>x<H>.png` at every checked width:
 
 - A `kind: change` row whose after-shot matches its baseline at a checked width is FAIL with "after matches baseline at <W>", unless its plan row says `cannot discriminate: <reason>` (then judge it on the acceptance line alone and copy the reason into Evidence).
