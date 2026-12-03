@@ -68,8 +68,8 @@ Branch `<branch>` in `<work tree>`, nothing staged or committed. Diff against `<
 
 Review: <APPROVED | CHANGES_REQUESTED> at <reviewedTo><only when findings are open: ; open: one line each, `<severity> <fileLine>: <problem>`> | Review: not run (older run)
 
-Checklist: <N> of <M> passed<only when a mock pass ran: (+<K> PASS (mock))>. Report: `<runs>/<RUN>/05-verify/verify-report.md`.
-Before (Baseline) vs. Annotated After, one click: [`evidence.html`](<wslPath>) (Windows: `<wslPath>`; Linux: `<html path>`). Raw files: `<runs>/<RUN>/05-verify/shots/` (after) and `<runs>/<RUN>/03b-baseline/shots/` (before, when present).
+Checklist: <N> of <M> passed<only when a mock pass ran: (+<K> PASS (mock))>. Report: `<abs runs>/<RUN>/05-verify/verify-report.md`.
+Before (Baseline) vs. Annotated After, one click: [`evidence.html`](<wslPath>) (Windows: `<wslPath>`; Linux: `<html path>`). Raw files: `<abs runs>/<RUN>/05-verify/shots/` (after) and `<abs runs>/<RUN>/03b-baseline/shots/` (before, when present).
 
 Next:
 - `approve <KEY>[ on <base>][ as <label>]`: commit, push, and give you the PR link against `<PR target>`
@@ -77,6 +77,8 @@ Next:
 - `commit <KEY>[ on <base>][ as <label>]`: commit only, no push
 - `stop <KEY>[ on <base>][ as <label>]`: stop the server I started
 ```
+
+The evidence line is in every message: ready, not ready, and "Server stopped" (the page is built from the shots that exist, or the line says it was not built). Every path in the message is absolute, with `<abs runs>` the full `<runs>` path expanded. Never write `runs/<RUN>/...` relative.
 
 Checklist: N and M count the primary table only. When `verify-report.md` has a mock pass (its `- result:` line has `Mock pass below: <K> PASS (mock), ...`), the line reads `Checklist: <N> of <M> passed (+<K> PASS (mock)).`; a `FAIL (mock)` row never lowers N. `handoff.md` gives the same count on its `- checklist:` line; an older `handoff.md` has no such line, and no stage reads it.
 
@@ -118,7 +120,7 @@ When the dev server could not start (environment failure in 05), the first line 
 
 ## handoff.md
 
-The same content as the message, plus:
+The same content as the message, plus the `version: 1` line first and the lines below, and a final `## Message sent` block that holds the message exactly as posted. The orchestrator copies that block to the user when the stage's return lacks the text.
 
 ```markdown
 version: 1
