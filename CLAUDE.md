@@ -2,6 +2,10 @@
 
 ICM is a framework for building structured, multi-stage AI workflows out of markdown files and folder conventions. Each workspace gives AI agents the right context at each stage of a task, and gives humans clear edit surfaces between stages.
 
+## Always apply the orchestration skill
+
+For every task opened in this repo, in any workspace or none, read `_core/skills/subagent-orchestration/SKILL.md` first and follow it (Kiro: also `.kiro/steering/subagent-orchestration.md`, which loads it). The skill decides whether to split, the units, and each spawn's tier, model and effort. Do not classify the task yourself before or after reading it. A workspace's stage order, gates and records still hold.
+
 ## Folder Map
 
 ```
@@ -39,7 +43,7 @@ model-workspace-protocol/
 | Work a Jira ticket end to end in its local repo (intake, plan, implement, verify, hand off running, release on approval) | `workspaces/ticket-execution/CLAUDE.md` |
 | Search/extract data from Jira | `_core/skills/jira-research/SKILL.md` |
 | Drive a browser (screenshots, visual diffs, page data, console errors, interaction) | `_core/skills/browser-cdp/SKILL.md` |
-| Split a task across subagents (when to split, briefs, model and effort per spawn, checking returns) | `_core/skills/subagent-orchestration/SKILL.md` |
+| Split a task across subagents (always applied, see above: when to split, briefs, model and effort per spawn, checking returns) | `_core/skills/subagent-orchestration/SKILL.md` |
 | Generate a planned Excalidraw flowchart of an idea or system | `_core/skills/system-flowcharts/SKILL.md` |
 | Read a project's live WordPress GraphQL schema for ACF sections, check fragments, or compare a field plan with a group | `_core/skills/wp-graphql/SKILL.md` |
 | Review a diff against a repo's rules | `_core/skills/code-review/SKILL.md` |
