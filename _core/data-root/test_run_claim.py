@@ -663,6 +663,40 @@ class MultiBaseAndLabelTests(ClaimSandbox):
         self.assertNotIn("base", r3)
         self.assertNotIn("label", r3)
 
+    def test_commit_base_slug_and_prefix_guard(self):
+        owner = self.fake_owner()
+        full = "abcdef1234567890abcdef1234567890abcdef12"
+        r = self.claim("ABC-1", owner, WS, 0, "--base", full, "--label", "z2")
+        self.assertEqual(r["runId"], "ABC-1--abcdef1--z2")
+        self.assertEqual(json.loads(self.run_meta(r["runId"]).read_text())["base"], full)
+        self.rc("end", "--ws", WS, "--key", r["runId"], "--claim-id", r["claimId"])
+        # the first 7 characters of the same commit reuse the run id
+        r2 = self.claim("ABC-1", owner, WS, 0, "--base", full[:7], "--label", "z2")
+        self.assertEqual(r2["runId"], "ABC-1--abcdef1--z2")
+        self.rc("end", "--ws", WS, "--key", r2["runId"], "--claim-id", r2["claimId"])
+        # another commit that shares the first 7 characters exits 2
+        other = self.claim("ABC-1", owner, WS, 2, "--base", "abcdef1" + "0" * 33, "--label", "z2")
+        self.assertIn("different commits", other["error"])
+        # the same hash in upper case reuses the run id
+        r3 = self.claim("ABC-1", owner, WS, 0, "--base", full.upper(), "--label", "z2")
+        self.assertEqual(r3["runId"], "ABC-1--abcdef1--z2")
+        self.rc("end", "--ws", WS, "--key", r3["runId"], "--claim-id", r3["claimId"])
+        # an unlabeled commit base beside a primary folder on dev
+        p = self.claim("ABC-1", owner, WS, 0, "--base", "dev")
+        self.assertEqual(p["runId"], "ABC-1")
+        u = self.claim("ABC-1", self.fake_owner(), WS, 0, "--base", full)
+        self.assertEqual(u["runId"], "ABC-1--abcdef1")
+        # a branch slugs as before
+        b = self.claim("ABC-1", self.fake_owner(), WS, 0, "--base", "release/1.2", "--label", "x")
+        self.assertEqual(b["runId"], "ABC-1--release-1-2--x")
+        # the "Base forms" input check
+        for bad in ("$(x)", "-x", "a b", "dev/", "dev.lock", "a..b"):
+            res = self.claim("XYZ-9", owner, WS, 2, f"--base={bad}")
+            self.assertIn("bad --base", res["error"])
+        for good in ("dev", "release/1.2", "feature-x-pre-dev", full):
+            res = self.claim("XYZ-9", owner, WS, 0, "--base", good, "--label", "ok")
+            self.rc("end", "--ws", WS, "--key", res["runId"], "--claim-id", res["claimId"])
+
     def test_claim_without_base_writes_no_run_json_or_extra_fields(self):
         owner = self.fake_owner()
         r = self.claim("ABC-1", owner)

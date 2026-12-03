@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Tests for intake.py, review_urls.py, dev_server.py and write_record.py. Run: python3 tools/test_tools.py"""
+"""Tests for intake.py, review_urls.py, dev_server.py, write_record.py, extra_lint.py and version_snapshot.py. Run: python3 tools/test_tools.py"""
 
 import argparse
 import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -182,6 +183,13 @@ class ReviewUrlTests(unittest.TestCase):
             self.assertEqual(by["app/components/New.js"]["kind"], "unmapped")
             self.assertEqual(sorted(data["urls"]), ["http://localhost:3001/", "http://localhost:3001/showrooms",
                                                     "http://localhost:3001/test/"])
+            # the run's <base ref> may be a commit hash: the same files as --base dev
+            dev_hash = subprocess.run(["git", "-C", tmp, "rev-parse", "dev"], check=True, capture_output=True,
+                                      text=True).stdout.strip()
+            by_hash = run(HERE / "review_urls.py", "--app-root", code, "--base", dev_hash, "--port", "3001",
+                          "--test-route", "/test/")
+            self.assertEqual(by_hash.returncode, 0, by_hash.stderr)
+            self.assertEqual(sorted(f["file"] for f in json.loads(by_hash.stdout)["files"]), sorted(by))
 
     def locale_repo(self, tmp):
         make_repo(tmp)
@@ -373,6 +381,69 @@ class DevServerTests(unittest.TestCase):
             self.assertEqual((res.returncode, data["stopped"]), (0, False))
             self.assertFalse(state.exists())
 
+    def test_dev_artifacts_listed_next_to_state_and_kept_after_down(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            listed = Path(tmp, "dev-artifacts.txt")
+            listed.write_text("code/AGENTS.md\n")
+            code, data, _, _ = UpStartTests().up(tmp, [FakeProc([None])], ["ready\n"],
+                                                 after={"?? code/AGENTS.md", "?? code/next-env.d.ts"})
+            self.assertEqual((code, data["devArtifacts"]), (0, ["code/AGENTS.md", "code/next-env.d.ts"]))
+            self.assertEqual(listed.read_text(), "code/AGENTS.md\ncode/next-env.d.ts\n")
+            args = argparse.Namespace(state=str(Path(tmp, "s.json")))
+            with mock.patch.object(dev_server.os, "killpg"), contextlib.redirect_stdout(io.StringIO()), \
+                    self.assertRaises(SystemExit):
+                dev_server.cmd_down(args)
+            self.assertFalse(Path(tmp, "s.json").exists())
+            self.assertEqual(listed.read_text(), "code/AGENTS.md\ncode/next-env.d.ts\n")
+
+    def install(self, tmp, *, lock=False, modules=False, package=True, npm_exit=0):
+        """Run `dev_server.py install` with a fake `npm` first on PATH that logs its arguments to calls.txt."""
+        app, bin_dir = Path(tmp, "app"), Path(tmp, "bin")
+        app.mkdir()
+        bin_dir.mkdir()
+        if package:
+            Path(app, "package.json").write_text("{}")
+        if lock:
+            Path(app, "package-lock.json").write_text("{}")
+        if modules:
+            Path(app, "node_modules").mkdir()
+        calls = Path(tmp, "calls.txt")
+        npm = Path(bin_dir, "npm")
+        npm.write_text(f'#!/bin/sh\necho "$@" >> "{calls}"\necho "npm output"\nexit {npm_exit}\n')
+        npm.chmod(0o755)
+        env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"}
+        res = subprocess.run([sys.executable, str(HERE / "dev_server.py"), "install", "--app-root", str(app),
+                              "--log", str(Path(tmp, "run", "install.log"))], capture_output=True, text=True, env=env)
+        return res, json.loads(res.stdout), (calls.read_text().splitlines() if calls.exists() else [])
+
+    def test_install_runs_npm_ci_with_lock_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            res, data, calls = self.install(tmp, lock=True)
+            self.assertEqual((res.returncode, data["ok"], data["installed"], calls), (0, True, "npm ci", ["ci"]))
+            self.assertIn("$ npm ci", Path(tmp, "run", "install.log").read_text())
+
+    def test_install_runs_npm_install_without_lock_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            res, data, calls = self.install(tmp)
+            self.assertEqual((res.returncode, data["installed"], calls), (0, "npm install", ["install"]))
+
+    def test_install_with_node_modules_calls_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            res, data, calls = self.install(tmp, lock=True, modules=True)
+            self.assertEqual((res.returncode, data["ok"], data["installed"], calls), (0, True, None, []))
+
+    def test_install_failure_exits_5(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            res, data, calls = self.install(tmp, npm_exit=1)
+            self.assertEqual((res.returncode, data["ok"], calls), (5, False, ["install"]))
+            self.assertIn("npm output", data["tail"])
+            self.assertEqual(data["log"], str(Path(tmp, "run", "install.log")))
+
+    def test_install_without_package_json_exits_2(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            res, data, calls = self.install(tmp, package=False)
+            self.assertEqual((res.returncode, data["ok"], calls), (2, False, []))
+
 
 class PortFreeTests(unittest.TestCase):
     def test_sets_reuseaddr_before_bind(self):
@@ -448,7 +519,7 @@ class UpStartTests(unittest.TestCase):
     NUDGE = ("Next.js 16.4.3\n"
              "A newer version is available. To upgrade, run: next upgrade --agent=security\n")
 
-    def up(self, tmp, procs, log_texts, *, status=200, timeout=300, port=3000):
+    def up(self, tmp, procs, log_texts, *, status=200, timeout=300, port=3000, after=()):
         """Run cmd_up for a fresh start. procs[i] is the FakeProc of start i; log_texts[i] is what that
         start writes to the log. Returns (exit code, json, sleeps, number of starts)."""
         Path(tmp, "package.json").write_text("{}")
@@ -469,7 +540,7 @@ class UpStartTests(unittest.TestCase):
         with mock.patch.object(dev_server, "split", return_value=([], [])), \
                 mock.patch.object(dev_server, "listening_ports", return_value=set()), \
                 mock.patch.object(dev_server, "port_free", return_value=True), \
-                mock.patch.object(dev_server, "porcelain", return_value=set()), \
+                mock.patch.object(dev_server, "porcelain", side_effect=[set(), set(after)]), \
                 mock.patch.object(dev_server, "schema_dirty", return_value=None), \
                 mock.patch.object(dev_server, "listener_pid", return_value=777), \
                 mock.patch.object(dev_server, "http_status", return_value=status), \
@@ -706,6 +777,11 @@ class WriteRecordTests(unittest.TestCase):
         self.assertEqual(code, 0, data)
         self.assertTrue(Path(self.runs, "ABC-1--dev", "05-verify", "verify-report.md").is_file())
 
+        # a commit base slugs to its first 7 hex characters (run_claim.py base_slug)
+        code, data = self.write("05", "ABC-1", self.RECORD, "--run", "ABC-1--abcdef1--z2")
+        self.assertEqual(code, 0, data)
+        self.assertTrue(Path(self.runs, "ABC-1--abcdef1--z2", "05-verify", "verify-report.md").is_file())
+
         for key, bad_run in (
             ("XYZ-2", "ABC-1--dev--try-a"),
             ("ABC-1", "XYZ-2"),
@@ -717,6 +793,592 @@ class WriteRecordTests(unittest.TestCase):
             code, data = self.write("05", key, self.RECORD, "--run", bad_run)
             self.assertEqual(code, 2, (key, bad_run))
             self.assertFalse(data["ok"])
+
+    def test_review_stage_default_and_json_record(self):
+        Path(self.ws, "stages", "04b-review").mkdir(parents=True)
+        md = "version: 1\n\n# ABC-1 review\n\nVerdict: APPROVED.\n"
+        code, data = self.write("04b", "ABC-1", md)
+        folder = Path(self.runs, "ABC-1", "04b-review")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(Path(data["path"]), folder / "review.md")
+        self.assertEqual((folder / "review.md").read_text(), md)
+        js = '{"version": 1, "verdict": "APPROVED", "findings": [], "behaviourChanges": []}\n'
+        code, data = self.write("04b", "ABC-1", js, "--record", "review.json")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(Path(data["path"]), folder / "review.json")
+        self.assertEqual((folder / "review.json").read_text(), js)
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["review.json", "review.md"])
+
+    def test_json_record_needs_valid_json_and_integer_version(self):
+        Path(self.ws, "stages", "04b-review").mkdir(parents=True)
+        for text in ('{"verdict": "APPROVED"}', '{"version": "1"}', '{"version": 1.5}', '{"version": true}',
+                     '{"version": 1,', "version: 1\n", '[{"version": 1}]', ""):
+            code, data = self.write("04b", "ABC-1", text, "--record", "review.json")
+            self.assertEqual(code, 3, text)
+            self.assertFalse(data["ok"])
+        self.assertFalse(Path(self.runs, "ABC-1", "04b-review", "review.json").exists())
+
+    def test_feedback_stage_default_and_comments_record(self):
+        Path(self.ws, "stages", "08-pr-feedback").mkdir(parents=True)
+        folder = Path(self.runs, "ABC-1", "08-pr-feedback")
+        record = "version: 1\n\n## Verdicts\n\n## Accepted\n\nnone\n"
+        code, data = self.write("08", "ABC-1", record)
+        self.assertEqual(code, 0, data)
+        self.assertEqual(Path(data["path"]), folder / "feedback-record.md")
+        self.assertEqual((folder / "feedback-record.md").read_text(), record)
+        comments = "version: 1\n- source: pasted in the feedback trigger\n\n1. Use the shared button.\n"
+        code, data = self.write("08", "ABC-1", comments, "--record", "comments.md")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(Path(data["path"]), folder / "comments.md")
+        self.assertEqual((folder / "comments.md").read_text(), comments)
+        code, data = self.write("08", "ABC-1", comments.replace("version: 1\n", ""), "--record", "comments.md")
+        self.assertEqual(code, 3)
+        self.assertFalse(data["ok"])
+        self.assertEqual((folder / "comments.md").read_text(), comments)
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["comments.md", "feedback-record.md"])
+
+    def test_unknown_record_name_is_refused(self):
+        Path(self.ws, "stages", "04b-review").mkdir(parents=True)
+        for stage, name in (("04b", "plan.md"), ("04b", "../review.json"), ("05", "review.json"), ("05", "other.md")):
+            code, data = self.write(stage, "ABC-1", self.RECORD, "--record", name)
+            self.assertEqual(code, 2, (stage, name))
+            self.assertFalse(data["ok"])
+        self.assertFalse(self.runs.exists())
+
+    def test_every_existing_stage_still_writes_its_old_file(self):
+        old = {"01": ("01-intake", "intake.md"), "02": ("02-research", "research.md"), "03": ("03-plan", "plan.md"),
+               "03b": ("03b-baseline", "baseline-record.md"), "04": ("04-implement", "implement-record.md"),
+               "05": ("05-verify", "verify-report.md"), "06": ("06-handoff", "handoff.md"),
+               "07": ("07-release", "release-record.md")}
+        for stage, (folder, name) in old.items():
+            Path(self.ws, "stages", folder).mkdir(parents=True, exist_ok=True)
+            code, data = self.write(stage, "ABC-1", self.RECORD)
+            self.assertEqual(code, 0, (stage, data))
+            self.assertEqual(Path(data["path"]), Path(self.runs, "ABC-1", folder, name))
+            code, data = self.write(stage, "ABC-1", self.RECORD, "--record", name)
+            self.assertEqual(code, 0, (stage, data))
+
+
+class ExtraLintTests(unittest.TestCase):
+    EXAMPLE = HERE.parent / "targets" / "review-rules" / "global.lint.example.json"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.repo = Path(self.tmp, "repo")
+        self.repo.mkdir()
+        make_repo(self.repo)
+        self.rules = Path(self.tmp, "rules")
+        self.rules.mkdir()
+
+    def git(self, *a):
+        return subprocess.run(["git", "-C", self.repo, *a], check=True, capture_output=True, text=True).stdout.strip()
+
+    def rule(self, id_, files=("**/*.js",), pattern="#[0-9a-f]{3}", level="block"):
+        return {"id": id_, "files": list(files), "pattern": pattern, "message": "m", "level": level}
+
+    def write_rules(self, name, rules, **extra):
+        Path(self.rules, name).write_text(json.dumps({"version": 1, **extra, "rules": rules}))
+
+    def lint(self, *extra, base="dev", wt=None, rules_dir=None):
+        res = run(HERE / "extra_lint.py", "--work-tree", wt or self.repo, "--base", base, "--repo", "colm",
+                  "--rules-dir", rules_dir or self.rules, *extra)
+        return res.returncode, json.loads(res.stdout)
+
+    def append(self, rel, text):
+        p = Path(self.repo, rel)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with p.open("a") as fh:
+            fh.write(text)
+
+    def test_block_and_flag_hits(self):
+        self.write_rules("global.lint.json", [self.rule("hex"), self.rule("todo", pattern="TODO", level="flag")])
+        self.append("code/app/components/Hero/index.js", "const c = '#fff';\n// TODO later\n")
+        code, data = self.lint("--enable", "hex,todo")
+        self.assertEqual(code, 1, data)
+        self.assertEqual(data["blocking"], 1)
+        self.assertEqual(data["enabled"], ["hex", "todo"])
+        self.assertEqual(data["hits"], [
+            {"id": "hex", "file": "code/app/components/Hero/index.js", "line": 2, "text": "const c = '#fff';",
+             "level": "block"},
+            {"id": "todo", "file": "code/app/components/Hero/index.js", "line": 3, "text": "// TODO later",
+             "level": "flag"},
+        ])
+        code, data = self.lint("--enable", "todo")
+        self.assertEqual(code, 0, data)
+        self.assertEqual([h["id"] for h in data["hits"]], ["todo"])
+        self.assertEqual(data["blocking"], 0)
+
+    def test_untracked_and_committed_lines_are_scanned(self):
+        self.write_rules("global.lint.json", [self.rule("hex", level="flag")])
+        self.append("code/app/New.js", "a\nconst c = '#abc';\n")
+        self.append("code/app/components/Buy/index.js", "const d = '#def';\n")
+        self.git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "change")
+        code, data = self.lint("--enable", "hex")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(sorted((h["file"], h["line"]) for h in data["hits"]),
+                         [("code/app/New.js", 2), ("code/app/components/Buy/index.js", 2)])
+
+    def test_missing_rules_dir_gives_zero_rules(self):
+        self.append("code/app/New.js", "const c = '#abc';\n")
+        code, data = self.lint("--enable", "hex", rules_dir=Path(self.tmp, "nope"))
+        self.assertEqual(code, 0, data)
+        self.assertEqual((data["enabled"], data["hits"]), ([], []))
+
+    def test_opt_in_is_required(self):
+        self.write_rules("global.lint.json", [self.rule("hex")])
+        self.write_rules("colm.lint.json", [self.rule("hex-repo")])
+        self.append("code/app/New.js", "const c = '#abc';\n")
+        for extra in ((), ("--enable", "none")):
+            code, data = self.lint(*extra)
+            self.assertEqual(code, 0, data)
+            self.assertEqual((data["enabled"], data["hits"]), ([], []))
+        code, data = self.lint("--enable", "hex")
+        self.assertEqual(code, 1, data)
+        self.assertEqual({h["id"] for h in data["hits"]}, {"hex"})
+        code, data = self.lint("--enable", "code-comments,unknown")
+        self.assertEqual(code, 0, data)
+        self.assertEqual((data["enabled"], data["hits"]), ([], []))
+
+    def test_example_is_never_applied(self):
+        self.write_rules("global.lint.json", [], _example=self.rule("hex"))
+        self.append("code/app/New.js", "const c = '#abc';\n")
+        code, data = self.lint("--enable", "hex")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(data["hits"], [])
+
+    def test_globs(self):
+        self.write_rules("global.lint.json", [self.rule("js", level="flag"),
+                                              self.rule("css", files=("**/*.{css,scss}",), level="flag"),
+                                              self.rule("one", files=("code/*.js",), level="flag")])
+        self.append("top.js", "#abc\n")
+        self.append("code/app/deep/x.js", "#abc\n")
+        self.append("code/app/deep/y.scss", "#abc\n")
+        self.append("code/z.css", "#abc\n")
+        self.append("code/app/w.txt", "#abc\n")
+        code, data = self.lint("--enable", "js,css,one")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(sorted((h["id"], h["file"]) for h in data["hits"]), [
+            ("css", "code/app/deep/y.scss"), ("css", "code/z.css"),
+            ("js", "code/app/deep/x.js"), ("js", "top.js"),
+        ])
+
+    def test_comment_added_rule(self):
+        example = json.loads(self.EXAMPLE.read_text())
+        self.assertEqual([r["id"] for r in example["rules"]], ["comment-added"])
+        self.assertIn("_example", example)
+        shutil.copyfile(self.EXAMPLE, Path(self.rules, "global.lint.json"))
+        self.append("code/app/components/Card/Card.module.css", "color: #fff;\n/* x */\n")
+        self.append("code/app/components/Hero/index.js",
+                    '#count = 0;\nconst u = "https://x";\n  * 2\n  // why\n{/* x */}\nx(); // trailing\n')
+        code, data = self.lint("--enable", "comment-added")
+        self.assertEqual(code, 0, data)
+        self.assertEqual(sorted(h["text"] for h in data["hits"]), ["  // why", "/* x */", "{/* x */}"])
+        self.assertEqual({h["level"] for h in data["hits"]}, {"flag"})
+
+    def test_bad_input_exits_2(self):
+        good = self.rule("hex")
+        cases = {"invalid json": ("global.lint.json", "{"),
+                 "no rules": ("global.lint.json", json.dumps({"version": 1})),
+                 "bad level": ("colm.lint.json", json.dumps({"rules": [{**good, "level": "warn"}]})),
+                 "bad pattern": ("global.lint.json", json.dumps({"rules": [{**good, "pattern": "("}]}))}
+        for field in ("id", "files", "pattern", "message", "level"):
+            cases["no " + field] = ("global.lint.json",
+                                    json.dumps({"rules": [{k: v for k, v in good.items() if k != field}]}))
+        for label, (name, text) in cases.items():
+            for f in self.rules.iterdir():
+                f.unlink()
+            Path(self.rules, name).write_text(text)
+            code, data = self.lint("--enable", "hex")
+            self.assertEqual(code, 2, label)
+            self.assertFalse(data["ok"])
+            self.assertIn(name, data["error"], label)
+        for f in self.rules.iterdir():
+            f.unlink()
+        self.write_rules("global.lint.json", [good])
+        self.write_rules("colm.lint.json", [good])
+        code, data = self.lint("--enable", "hex")
+        self.assertEqual(code, 2)
+        self.assertIn("hex", data["error"])
+        Path(self.rules, "colm.lint.json").unlink()
+        plain = Path(self.tmp, "plain")
+        plain.mkdir()
+        self.assertEqual(self.lint(wt=plain)[0], 2)
+        self.assertEqual(self.lint(base="no-such-ref")[0], 2)
+        res = run(HERE / "extra_lint.py", "--work-tree", self.repo, "--base=--output=x", "--repo", "colm",
+                  "--rules-dir", self.rules)
+        self.assertEqual(res.returncode, 2, res.stdout)
+        self.assertFalse(Path(self.repo, "x").exists())
+
+    def test_base_forms_give_the_same_hits(self):
+        self.write_rules("global.lint.json", [self.rule("hex", level="flag")])
+        self.append("code/app/components/Hero/index.js", "const c = '#fff';\n")
+        self.append("code/app/New.js", "const c = '#abc';\n")
+        want = self.lint("--enable", "hex")
+        self.assertEqual(len(want[1]["hits"]), 2)
+        bare = Path(self.tmp, "origin.git")
+        subprocess.run(["git", "init", "-q", "--bare", bare], check=True, capture_output=True)
+        self.git("remote", "add", "origin", str(bare))
+        self.git("push", "-q", "origin", "dev")
+        self.git("fetch", "-q", "origin")
+        for base in ("refs/heads/dev", self.git("rev-parse", "dev"), "origin/dev"):
+            self.assertEqual(self.lint("--enable", "hex", base=base), want, base)
+
+
+class VersionSnapshotTests(unittest.TestCase):
+    RUN = "ABC-1"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.repo = Path(self.tmp, "repo")
+        self.repo.mkdir()
+        make_repo(self.repo)
+        self.git("config", "user.email", "t@t")
+        self.git("config", "user.name", "t")
+        self.run_dir = Path(self.tmp, "runs", self.RUN)
+        self.run_dir.mkdir(parents=True)
+
+    def git(self, *a):
+        return subprocess.run(["git", "-C", self.repo, *a], check=True, capture_output=True, text=True).stdout.strip()
+
+    def snap(self, command, *extra, run=None, wt=None):
+        res = subprocess.run(
+            [sys.executable, str(HERE / "version_snapshot.py"), command, "--work-tree", str(wt or self.repo),
+             "--run", run or self.RUN, "--run-dir", str(self.run_dir), *map(str, extra)],
+            capture_output=True, text=True)
+        return res.returncode, json.loads(res.stdout)
+
+    def take(self, *extra):
+        code, data = self.snap("take", *extra)
+        self.assertEqual(code, 0, data)
+        return data
+
+    def tree_files(self, tree):
+        return self.git("ls-tree", "-r", "--name-only", "-z", tree).split("\0")
+
+    def write(self, rel, text="x\n"):
+        p = Path(self.repo, rel)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+
+    def fake(self, rel, text):
+        p = Path(self.run_dir, rel)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+
+    def test_same_content_twice_is_one_version(self):
+        self.write("code/app/New.js")
+        first, second = self.take("--record"), self.take("--record")
+        self.assertEqual((first["version"], first["new"]), ("v1", True))
+        self.assertEqual((second["version"], second["new"], second["tree"]), ("v1", False, first["tree"]))
+        self.assertTrue(second["equalsLatest"])
+        self.assertEqual(self.git("for-each-ref", "--format=%(refname)", "refs/ticket-execution/"),
+                         "refs/ticket-execution/ABC-1/v1")
+
+    def test_untracked_included_and_ignored_excluded(self):
+        self.write(".gitignore", "secret.txt\n")
+        self.write("code/app/New.js")
+        self.write("secret.txt")
+        files = self.tree_files(self.take()["tree"])
+        self.assertIn("code/app/New.js", files)
+        self.assertNotIn("secret.txt", files)
+
+    def test_user_index_status_stash_and_branch_unchanged(self):
+        self.write("code/app/layout.js", "changed\n")
+        self.git("add", "code/app/layout.js")
+        self.write("code/app/New.js")
+        before = (self.git("ls-files", "-s"), self.git("status", "--porcelain"), self.git("stash", "list"),
+                  self.git("rev-parse", "HEAD"))
+        self.take("--record")
+        after = (self.git("ls-files", "-s"), self.git("status", "--porcelain"), self.git("stash", "list"),
+                 self.git("rev-parse", "HEAD"))
+        self.assertEqual(before, after)
+
+    def test_diff_between_two_versions_is_exact(self):
+        self.take("--record")
+        self.write("code/app/layout.js", "changed\n")
+        self.write("code/app/New.js")
+        self.assertEqual(self.take("--record")["version"], "v2")
+        code, data = self.snap("diff", "--from", "v1", "--to", "v2")
+        self.assertEqual((code, data["files"]), (0, ["code/app/New.js", "code/app/layout.js"]))
+        tree1 = self.snap("list")[1]["versions"][0]["tree"]
+        code, data = self.snap("diff", "--from-tree", tree1, "--to", "worktree")
+        self.assertEqual((code, data["files"]), (0, ["code/app/New.js", "code/app/layout.js"]))
+
+    def test_new_agents_md_after_record_gives_same_tree(self):
+        first = self.take("--record")
+        self.write("code/AGENTS.md")
+        second = self.take("--record")
+        self.assertEqual((second["tree"], second["new"]), (first["tree"], False))
+
+    def test_dev_server_artifact_excluded_only_when_listed(self):
+        self.write("code/next-env.d.ts")
+        self.assertIn("code/next-env.d.ts", self.tree_files(self.take()["tree"]))
+        self.fake("05-verify/dev-server.json", json.dumps({"devArtifacts": ["code/next-env.d.ts"]}))
+        data = self.take()
+        self.assertNotIn("code/next-env.d.ts", self.tree_files(data["tree"]))
+        self.assertIn(":(literal,top)code/next-env.d.ts", data["excluded"])
+
+    def test_tracked_excluded_file_keeps_head_blob(self):
+        self.write("code/.env.example", "A=1\n")
+        self.git("add", "code/.env.example")
+        self.git("commit", "-qm", "env")
+        self.write("code/.env.example", "A=2\n")
+        tree = self.take()["tree"]
+        self.assertEqual(self.git("rev-parse", f"{tree}:code/.env.example"),
+                         self.git("rev-parse", "HEAD:code/.env.example"))
+
+    def test_diff_to_worktree_lists_only_non_excluded(self):
+        self.take("--record")
+        self.write("code/app/layout.js", "changed\n")
+        self.write("code/AGENTS.md")
+        self.write("code/sub/a.log")
+        self.write("code/.next/x")
+        code, data = self.snap("diff", "--from", "v1", "--to", "worktree")
+        self.assertEqual((code, data["files"]), (0, ["code/app/layout.js"]))
+
+    def test_clean_leaves_no_ref(self):
+        self.take("--record")
+        self.write("code/app/New.js")
+        self.take("--record")
+        code, data = self.snap("clean")
+        self.assertEqual((code, data["removed"]), (0, 2))
+        self.assertEqual(self.git("for-each-ref", "refs/ticket-execution/"), "")
+
+    def test_bad_run_exits_2(self):
+        for run in ("../x", "ABC-1.lock", "a b"):
+            code, data = self.snap("take", run=run)
+            self.assertEqual(code, 2, (run, data))
+
+    def test_numbers_never_reused_after_clean(self):
+        self.assertEqual(self.take("--record")["version"], "v1")
+        self.snap("clean")
+        self.fake("04-implement/implement-record.md", "version: 1\n# Implement\n\n- version: v1\n")
+        self.write("code/app/New.js")
+        self.assertEqual(self.take("--record")["version"], "v2")
+
+    def test_numbers_follow_refs_and_records(self):
+        head = self.git("rev-parse", "HEAD")
+        for n in (1, 2, 3):
+            self.git("update-ref", f"refs/ticket-execution/{self.RUN}/v{n}", head)
+        self.write("code/app/New.js")
+        self.assertEqual(self.take("--record")["version"], "v4")
+        self.fake("07-release/release-record.md", "version: 1\n## Earlier releases\n- version: v6 (tree a, commit b)\n")
+        self.fake("05-verify/history/v5-verify-report.md", "version: 1\n- version: v5\n")
+        self.write("code/app/Other.js")
+        self.assertEqual(self.take("--record")["version"], "v7")
+
+    def test_unknown_names_exit_3(self):
+        self.assertEqual(self.snap("take", "--compare-tree", "0" * 40)[0], 3)
+        self.assertEqual(self.snap("diff", "--from", "v9", "--to", "worktree")[0], 3)
+        self.assertEqual(self.snap("diff", "--from-tree", "0" * 40, "--to-tree", "0" * 40)[0], 3)
+
+    def test_compare_tree(self):
+        tree = self.take()["tree"]
+        self.assertTrue(self.take("--compare-tree", tree)["equals"])
+        self.write("code/app/New.js")
+        self.assertFalse(self.take("--compare-tree", tree)["equals"])
+
+    def test_not_a_repo_exits_4(self):
+        plain = Path(self.tmp, "plain")
+        plain.mkdir()
+        code, data = self.snap("take", wt=plain)
+        self.assertEqual(code, 4, data)
+
+    def test_artifact_list_kept_after_state_file_deleted(self):
+        self.write("code/next-env.d.ts")
+        self.fake("05-verify/dev-server.json", json.dumps({"devArtifacts": ["code/next-env.d.ts"]}))
+        self.fake("05-verify/dev-artifacts.txt", "code/next-env.d.ts\n")
+        Path(self.run_dir, "05-verify/dev-server.json").unlink()
+        self.assertNotIn("code/next-env.d.ts", self.tree_files(self.take()["tree"]))
+
+    def test_c_quoted_non_ascii_artifact_excluded(self):
+        self.write("code/שלום.txt")
+        line = subprocess.run(["git", "-C", self.repo, "-c", "core.quotePath=true", "status", "--porcelain"],
+                              capture_output=True, text=True).stdout.splitlines()[0]
+        quoted = line[3:]
+        self.assertTrue(quoted.startswith('"'), quoted)
+        self.assertIn("code/שלום.txt", self.tree_files(self.take()["tree"]))
+        self.fake("05-verify/dev-server.json", json.dumps({"devArtifacts": [quoted]}))
+        self.assertNotIn("code/שלום.txt", self.tree_files(self.take()["tree"]))
+
+    def test_unignored_next_folder_excluded(self):
+        self.write("code/.next/x")
+        self.assertNotIn("code/.next/x", self.tree_files(self.take()["tree"]))
+
+    def test_never_staged_list_matches_git_rules(self):
+        import version_snapshot
+        rules = (HERE.parent / "shared" / "git-rules.md").read_text()
+        section = rules.split("## Never staged", 1)[1].split("\n## ", 1)[0]
+        bullet = [line for line in section.splitlines() if line.startswith("- ")][1]
+        items = set(re.findall(r"`([^`]+)`", bullet))
+        # schema.prisma and CLAUDE.md come through devArtifacts; nextjs-agent-rules is a marker, plan.md a record.
+        covered_elsewhere = {"code/prisma/schema.prisma", "CLAUDE.md", "nextjs-agent-rules", "plan.md"}
+        fixtures = {"code/AGENTS.md": "code/AGENTS.md", "code/.env*": "code/.env.local", ".next/": "code/.next/x"}
+        self.assertEqual(items - covered_elsewhere, set(fixtures))
+        self.assertIn("logs", bullet)
+        paths = [*fixtures.values(), "code/sub/a.log"]
+        for rel in paths:
+            self.write(rel)
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(self.tmp, "index"))}
+        g = lambda *a: subprocess.run(["git", "-C", self.repo, *a], check=True, capture_output=True, text=True,
+                                      env=env).stdout
+        g("read-tree", "HEAD")
+        g("add", "-A")
+        self.assertTrue(set(paths) <= set(g("ls-files").splitlines()))
+        g("reset", "-q", "HEAD", "--", *version_snapshot.NEVER_STAGED)
+        listed = set(g("ls-files").splitlines())
+        for rel in paths:
+            self.assertNotIn(rel, listed)
+
+
+class ReverifyScopeTests(unittest.TestCase):
+    """reverify_scope.py on a tiny Next app: /a uses Button (through the @/ alias), /b uses Card."""
+    RUN = "ABC-2"
+    APP = {
+        "code/package.json": '{"dependencies": {"next": "1", "react": "1", "styled-components": "1"}}',
+        "code/tsconfig.json": '{\n "compilerOptions": {\n  "baseUrl": ".", // root\n  "paths": {"@/*": ["app/*"]},\n }\n}',
+        "code/app/layout.tsx": "import './globals.css';\nimport React from 'react';\n",
+        "code/app/globals.css": "body{}\n",
+        "code/app/a/page.tsx": "import Button from '@/components/Button';\nimport Link from 'next/link';\n",
+        "code/app/(group)/b/page.tsx": "import Card from '../../components/Card';\n",
+        "code/app/components/Button.tsx": "import Shared from './Shared';\nimport styled from 'styled-components';\n",
+        "code/app/components/Card.tsx": "export default function Card() { return null; }\n",
+        "code/app/components/Shared.tsx": "export default 1;\n",
+    }
+    PLAN = ("version: 1\n\n# ABC-2 plan\n\n## Acceptance checklist\n| # | Line | Check | Where |\n|---|------|-------|-------|\n"
+            "| 1 | Button shows | screenshot | `/a`, 1440 |\n| 2 | Card shows | screenshot | `/b`, 375 |\n")
+    REPORT = ("version: 1\n\n| # | Kind | Line | Check | Result | Verified at | Evidence |\n"
+              "|---|------|------|-------|--------|-------------|----------|\n"
+              "| 1 | change | Button shows | screenshot | PASS | v1 | x |\n| 2 | change | Card shows | screenshot | PASS | v1 | y |\n")
+    NOTES = "# Repos\n\n## Notes\n\n- web re-verify scope: global `code/app/**/layout.*`; dynamic `code/public/**`\n\n## Lint\n"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.repo = Path(self.tmp, "repo")
+        for name, text in self.APP.items():
+            self.write(name, text)
+        for a in (("init", "-q", "-b", "dev"), ("add", "."), ("commit", "-qm", "base")):
+            self.git(*a)
+        self.run_dir = Path(self.tmp, "runs", self.RUN)
+        self.run_dir.mkdir(parents=True)
+        self.files = {}
+        for name, text in (("plan.md", self.PLAN), ("report.md", self.REPORT), ("repos.md", self.NOTES)):
+            self.files[name] = Path(self.tmp, name)
+            self.files[name].write_text(text)
+        self.take()
+
+    def git(self, *a):
+        return subprocess.run(["git", "-C", self.repo, "-c", "user.email=t@t", "-c", "user.name=t", *a],
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    def write(self, rel, text):
+        p = Path(self.repo, rel)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+
+    def take(self):
+        subprocess.run([sys.executable, str(HERE / "version_snapshot.py"), "take", "--record", "--work-tree",
+                        str(self.repo), "--run", self.RUN, "--run-dir", str(self.run_dir)], check=True,
+                       capture_output=True)
+
+    def scope(self, *extra, frm="v1", to="v2"):
+        self.take()
+        res = subprocess.run(
+            [sys.executable, str(HERE / "reverify_scope.py"), "--work-tree", str(self.repo), "--run", self.RUN,
+             "--run-dir", str(self.run_dir), "--from", frm, "--to", to, "--plan", str(self.files["plan.md"]),
+             "--report", str(self.files["report.md"]), "--repo", "web", "--notes", str(self.files["repos.md"]),
+             *extra], capture_output=True, text=True)
+        data = json.loads(res.stdout)
+        self.assertEqual(res.returncode, 0, data)
+        return data
+
+    def assert_all(self, data, reason):
+        self.assertEqual((data["rerun"], data["carried"]), ([1, 2], []))
+        self.assertIn(reason, data["fullReason"])
+
+    # Both branches (fail-safe paths)
+
+    def test_no_notes_line_reruns_all(self):
+        self.files["repos.md"].write_text("## Notes\n\n- web lint: none\n")
+        self.write("code/app/components/Card.tsx", "export default 2;\n")
+        self.assert_all(self.scope(), "re-verify scope")
+
+    def test_package_json_change_reruns_all(self):
+        self.write("code/package.json", '{"dependencies": {"next": "2", "react": "1", "styled-components": "1"}}')
+        self.assert_all(self.scope(), "package or lock file")
+
+    def test_excluded_dev_artifact_is_not_a_change(self):
+        self.write("code/AGENTS.md", "next rules\n")
+        Path(self.run_dir, "05-verify").mkdir()
+        Path(self.run_dir, "05-verify", "dev-artifacts.txt").write_text("code/app/generated.ts\n")
+        self.write("code/app/generated.ts", "import x from 'nowhere';\n")
+        data = self.scope(to="worktree")
+        self.assertEqual((data["files"], data["rerun"], data["fullReason"]), ([], [], None))
+        self.assertEqual(data["carried"], [{"row": 1, "from": "v1"}, {"row": 2, "from": "v1"}])
+
+    def test_new_row_is_always_run(self):
+        self.files["plan.md"].write_text(self.PLAN + "| 3 | Both | screenshot | `/a`, `/b` |\n")
+        self.write("code/package.json", '{"dependencies": {"next": "2"}}')
+        self.assertEqual(self.scope()["new"], [3])
+        self.files["repos.md"].write_text(self.NOTES)
+        self.git("checkout", "-q", "--", "code/package.json")
+        data = self.scope(frm="v1", to="worktree")
+        self.assertEqual((data["new"], data["rerun"], data["fullReason"]), ([3], [], None))
+
+    def test_previous_version_not_available(self):
+        self.write("code/app/components/Card.tsx", "export default 2;\n")
+        self.assert_all(self.scope(frm="v9"), "previous version not available")
+
+    def test_report_without_verified_at_reruns_all(self):
+        self.files["report.md"].write_text(self.REPORT.replace(" Verified at |", " Seen |"))
+        self.write("code/app/components/Card.tsx", "export default 2;\n")
+        self.assert_all(self.scope(), "no Verified at column")
+
+    def test_global_glob_reruns_all(self):
+        self.write("code/app/layout.tsx", "import './globals.css';\n// changed\n")
+        self.assert_all(self.scope(), "global glob")
+
+    # Proven branch (import closure)
+
+    def test_component_of_one_route_reruns_only_that_route(self):
+        self.write("code/app/components/Shared.tsx", "export default 2;\n")
+        data = self.scope()
+        self.assertEqual((data["rerun"], data["carried"], data["fullReason"]), ([1], [{"row": 2, "from": "v1"}], None))
+        self.assertEqual(data["files"], ["code/app/components/Shared.tsx"])
+
+    def test_carried_row_keeps_its_older_verified_at(self):
+        self.files["report.md"].write_text(self.REPORT.replace("| PASS | v1 | y |", "| PASS | v0 | y |"))
+        self.write("code/app/components/Button.tsx", "export default 3;\n")
+        self.assertEqual(self.scope()["carried"], [{"row": 2, "from": "v0"}])
+
+    def test_row_that_did_not_pass_is_not_carried(self):
+        self.files["report.md"].write_text(self.REPORT.replace("| PASS | v1 | y |", "| NOT VERIFIED | v1 | y |"))
+        self.write("code/app/components/Button.tsx", "export default 3;\n")
+        self.assertEqual((self.scope()["rerun"]), [1, 2])
+
+    def test_unresolvable_import_reruns_all(self):
+        self.write("code/app/components/Card.tsx", "import Gone from './Gone';\n")
+        self.assert_all(self.scope(), "does not resolve")
+
+    def test_non_literal_dynamic_import_reruns_all(self):
+        self.write("code/app/components/Card.tsx", "const C = (n) => import(`./${n}`);\n")
+        self.assert_all(self.scope(), "non-literal")
+
+    def test_url_with_no_route_reruns_all(self):
+        self.files["plan.md"].write_text(self.PLAN.replace("`/b`", "`/missing`"))
+        self.write("code/app/components/Button.tsx", "export default 3;\n")
+        self.assert_all(self.scope(), "maps to 0 routes")
+
+    def test_login_route_closure_is_in_every_row(self):
+        self.write("code/app/(auth)/login/page.tsx", "import Shared from '@/components/Shared';\n")
+        self.take()
+        self.files["repos.md"].write_text(self.NOTES + "\n## Test logins\n\n| Repo | Login path | Steps file |\n"
+                                          "|------|-----------|------------|\n| web | /login | x.json |\n")
+        self.write("code/app/components/Shared.tsx", "export default 2;\n")
+        self.assertEqual(self.scope(frm="v2", to="v3")["rerun"], [1, 2])
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 # plan.md
 
-Stage 04 follows this file as written, including the default on each question. The run does not wait for you to edit it. Keep it short enough to read in two minutes.
+Stage 04 follows this file as written, including the default on each `kind: cosmetic` question and the answer on each `answered:` question; a `kind: behaviour` question without `answered:` stops the run after 03. Keep it short enough to read in two minutes.
 
 ```markdown
 # <KEY> plan
@@ -8,7 +8,8 @@ Stage 04 follows this file as written, including the default on each question. T
 - ticket: <browse URL>
 - root: <root>
 - base: <base from intake.md>
-- branch: <name>  (new from origin/<base> | existing)
+- base ref: <from research.md "base ref">
+- branch: <name>  (new from <base ref> | existing)
 - work tree: <main tree | path of the worktree to create or reuse>
 - app root: <work tree>/code
 
@@ -20,9 +21,9 @@ Stage 04 follows this file as written, including the default on each question. T
 - `<path>` (new): <what it holds>
 
 ## Acceptance checklist
-| # | Line | Check | Where |
-|---|------|-------|-------|
-| 1 | <acceptance line> | <screenshot / measure / interact / view source / lint> | <path on the dev server, widths> |
+| # | Kind | Line | Check | Where |
+|---|------|------|-------|-------|
+| 1 | <change or keep> | <acceptance line> | <screenshot / measure / interact / view source / lint> | <path on the dev server, widths> |
 
 ## Review URLs
 - `<path>`: <what to look at there>
@@ -34,7 +35,8 @@ Stage 04 follows this file as written, including the default on each question. T
 <What could break elsewhere, and which URL shows it. Or none.>
 
 ## Questions
-<Each question, then the default this run will take. Or none.>
+- <question> kind: <cosmetic | behaviour>. Default: <the default this run will take>.[ answered: <yes | no: <text>> (user)]
+<One line per question, as above. Or none.>
 ```
 
 ## Rules
@@ -45,4 +47,8 @@ Stage 04 follows this file as written, including the default on each question. T
 - A page behind a login says so, names the login path, and says whether the root has a "Test logins" row in `<data-root>/workspaces/ticket-execution/repos.md` ("no test login yet" when it does not).
 - An `interact` row that has to send a form (the click that submits it) says `submits` in Check. Stage 05 sends it only when the root's "Form submits" is `yes`. Otherwise the row is NOT VERIFIED with "submit not allowed" and stage 05 does not open a browser for it.
 - Schema or data changes (`prisma/`, WordPress fields) are listed in "Files" and called out in "Risks". The dev server never decides them. A WordPress field or group is a change only when `research.md` lists it under `absent` in an `ok: true` live block on the run's root. A name under "Unconfirmed live", or with no live block, is never "create", "missing" or "does not exist": "Risks" says `live schema unconfirmed for <name> (<code>)`, "Files" leaves out the selection that needs it, and that line's checklist row says `not checkable locally: live schema unconfirmed for <name> (<code>)`. A fragment selects only names under `present` on the run's root, never a name copied from a sibling's fragment.
+- Kinds. A checklist row's Kind is `change` when the run changes code for its line, or `keep` when the line already holds and the row only checks it (for example "No change"). A row that mixes both is split into two rows. A question is `kind: behaviour` when its default changes behaviour, permissions, data or visible copy, otherwise `kind: cosmetic`. Once the user answers a question (`answer`, "Questions" below), stage 03 adds `answered: <yes | no: <text>> (user)` to it, and a question with `answered:` is no longer a default. A plan without these tags (every run before this change) reads as all rows `change` and all questions `kind: behaviour`, and a question without `answered:` is unanswered.
+- A `change` row whose after-shot cannot look different from its baseline at the checked widths (for example a loading or performance change that looks the same in a still image) says `cannot discriminate: <reason>` in Check. Stage 05 then judges it on the acceptance line alone and does not fail it for matching the baseline (`../../05-verify/references/verify-steps.md` "Checks").
+- A checklist row's Check may end with `; mock point: <file>` only when test data cannot reach the row. Stage 05 then may override that file for the row and reverts it before it returns (`../../05-verify/references/verify-steps.md` "Temporary override").
+- Questions. Questions are numbered by their order in "Questions", counting every question (`Q1` is the first bullet). The answer text is `Q<n>: yes` (take the default) or `Q<n>: no: <what to do instead>`, separated by `;`. A `Q<n>` that is not an unanswered `kind: behaviour` question, or text without a `Q<n>`, is ignored and named in the reply. On `answer`, stage 03 applies each answer to "Change", "Files", "Not doing" and the checklist, appends `answered: <yes | no: <text>> (user)` to its question, changes no other line and keeps the order of "Questions", so the numbers stay valid for a later `answer`. A re-run of 03 (`plan`, a second `start`) keeps each `answered:` marker, and the change it caused, for a question that still applies; it drops the marker only when the question is gone.
 - No time estimates.

@@ -53,13 +53,23 @@ Open:
 
 Running from `<app root>` on port <port> (<started for this run | your server, reused>). Log: `<log path>`.
 
-Branch `<branch>` in `<work tree>`, nothing staged or committed. Diff against `origin/<base>` in Source Control, or:
+Branch `<branch>` in `<work tree>`, nothing staged or committed. Diff against `<base ref>` in Source Control, or:
 <git diff --stat lines, at most 15; then "and N more">
+
+<Only when "committed, not pushed" in `handoff.md` is not `none`: **Committed, not pushed:** <those files>. They sit in a local commit from an earlier `commit` or a stopped release; `approve` pushes them with the rest.>
+
+<Only when "added after handoff" in `handoff.md` is not `none`: **Added after handoff:** <those files>. They were added or changed after the earlier handoff, then verified in this pass; `approve` releases them with the rest.>
 
 <Only when the plan or intake flagged a conflict between Jira text or comments and a ticket screenshot: **Ticket conflict (a note):** <Jira text or comment says X; the screenshot shows Y>. The change follows <X | Y>. Confirm which is right.>
 
-Checklist: <N> of <M> passed. Report: `<runs>/<RUN>/05-verify/verify-report.md`.
-Before (Baseline) vs. Annotated After, one click: [`evidence.html`](<wslPath>) (Windows: `<wslPath>`; Linux: `<html path>`). Raw files: `<runs>/<RUN>/05-verify/shots/` (after) and `<runs>/<RUN>/03b-baseline/shots/` (before, when present).
+<Only when plan "Questions" has a `kind: behaviour` question without `answered:`: **Defaults taken (behaviour):** one line each, the question and the default this run took.>
+
+<Only on a feedback pass, when `08-pr-feedback/feedback-record.md` "Questions" or "Proposed review rules" is not `none`: **PR feedback:** questions: <each `- <n>: <question>`, or none>; proposed review rules (copy one into `review-rules/<repo>.md` to keep it): <each bullet, or none>.>
+
+Review: <APPROVED | CHANGES_REQUESTED> at <reviewedTo><only when findings are open: ; open: one line each, `<severity> <fileLine>: <problem>`> | Review: not run (older run)
+
+Checklist: <N> of <M> passed<only when a mock pass ran: (+<K> PASS (mock))>. Report: `<abs runs>/<RUN>/05-verify/verify-report.md`.
+Before (Baseline) vs. Annotated After, one click: [`evidence.html`](<wslPath>) (Windows: `<wslPath>`; Linux: `<html path>`). Raw files: `<abs runs>/<RUN>/05-verify/shots/` (after) and `<abs runs>/<RUN>/03b-baseline/shots/` (before, when present).
 
 Next:
 - `approve <KEY>[ on <base>][ as <label>]`: commit, push, and give you the PR link against `<PR target>`
@@ -68,7 +78,11 @@ Next:
 - `stop <KEY>[ on <base>][ as <label>]`: stop the server I started
 ```
 
-Include `on <base>` when the run's base differs from the row's Base (or when multiple bases exist for the key), and `as <label>` when the run has a label. `<PR target>` is the root's PR target in `<data-root>/workspaces/ticket-execution/repos.md` when the run's base equals the row's Base, or the run's `<base>` when it is another branch. When the row's PR link is `none` (or cannot be rewritten for the run's `<base>`), the `approve` line reads "commit and push; open the PR into `<PR target>` yourself".
+The evidence line is in every message: ready, not ready, and "Server stopped" (the page is built from the shots that exist, or the line says it was not built). Every path in the message is absolute, with `<abs runs>` the full `<runs>` path expanded. Never write `runs/<RUN>/...` relative.
+
+Checklist: N and M count the primary table only. When `verify-report.md` has a mock pass (its `- result:` line has `Mock pass below: <K> PASS (mock), ...`), the line reads `Checklist: <N> of <M> passed (+<K> PASS (mock)).`; a `FAIL (mock)` row never lowers N. `handoff.md` gives the same count on its `- checklist:` line; an older `handoff.md` has no such line, and no stage reads it.
+
+Include `on <base>` when the run's base differs from the row's Base (or when multiple bases exist for the key), and `as <label>` when the run has a label. `<PR target>` is the root's PR target in `<data-root>/workspaces/ticket-execution/repos.md` when the run's base equals the row's Base, or the run's `<base>` when it is another branch. When the row's PR link is `none` (or cannot be rewritten for the run's `<base>`), the `approve` line reads "commit and push; open the PR into `<PR target>` yourself". When the PR is skipped (`../../../shared/repo-rows.md` "Rules", PR skip, checked in `<work tree>` now), the `approve` line reads "commit and push; no PR, because <the case that holds, in one clause: the base is a commit, the local `<base>` is not on origin, the local `<base>` has <n> commits not on `origin/<base>`, `<branch>` was created from a commit with <m> commits not on `origin/<base>`, or the commit `<branch>` was created from is not recorded>", so the handoff does not promise a link. Stage 07's own check at release decides; this line states what 06 found.
 
 Image differences: copy the differences from `verify-report.md`. Do not open the image again to settle them. Match by number, never by model name. When verify did not record which number was on screen, write "verify did not record which number was shown". Never print the test identity values.
 
@@ -86,7 +100,11 @@ On a `sessionStorage` root, add to the Not verified line that the session does n
 
 ## Evidence page
 
-Run `python3 <ws>/tools/evidence_html.py <runs>/<RUN> --key <KEY>` once, after the screenshots exist. It writes `<runs>/<RUN>/06-handoff/evidence.html`, which bundles the Before (Baseline) shots from `03b-baseline/shots/` and the Annotated After shots from `05-verify/shots/` side by side, paired by filename, as the proof of the change. The ticket attachments sit in a "Ticket Reference" section when present. A run without baseline shots gets the older Ticket vs verified layout. Every image is embedded, so one file opens anywhere with no server and no copied paths, and prints JSON with `html` (Linux path) and `wslPath` (`\\wsl.localhost\<distro>\...`, distro from `WSL_DISTRO_NAME`, default `Ubuntu`). Put both paths in the message next to the raw `shots/` path, as in the Checklist line above. The `wslPath` pastes into the Windows Explorer or browser address bar; the Linux path is for a WSL shell or editor. Copy the paths from the tool's output. Do not type them. When the tool fails, give the raw `shots/` path alone and say in one clause that the page was not built.
+Run `python3 <ws>/tools/evidence_html.py <runs>/<RUN> --key <KEY>` once, after the screenshots exist. It writes `<runs>/<RUN>/06-handoff/evidence.html`, which bundles the Before (Baseline) shots from `03b-baseline/shots/` and the Annotated After shots from `05-verify/shots/` side by side, as the proof of the change: one card per row and width, Before and After at the same scale, with no repeated content. Only top-level `row<N>__<W>x<H>` files count; anything in a `shots/` subfolder is listed, not shown. The ticket attachments sit in a collapsed "Ticket Reference" block when present. When the JSON `framingMismatch` is not empty, add one clause after the evidence line, in the message and `handoff.md`: "Before and After differ in size for <stems>." A run without baseline shots gets the older Ticket vs verified layout. Every image is embedded, so one file opens anywhere with no server and no copied paths, and prints JSON with `html` (Linux path) and `wslPath` (`\\wsl.localhost\<distro>\...`, distro from `WSL_DISTRO_NAME`, default `Ubuntu`). Put both paths in the message next to the raw `shots/` path, as in the Checklist line above. The `wslPath` pastes into the Windows Explorer or browser address bar; the Linux path is for a WSL shell or editor. Copy the paths from the tool's output. Do not type them. When the tool fails, give the raw `shots/` path alone and say in one clause that the page was not built.
+
+## Behaviour defaults
+
+List every plan "Questions" entry with `kind: behaviour` and no `answered:` marker, one line each with the default the run took, in the message and in `handoff.md`. A plan without kind tags counts every question as `kind: behaviour` (`../../03-plan/references/plan-shape.md` "Rules", Kinds).
 
 ## Ticket conflicts
 
@@ -102,7 +120,7 @@ When the dev server could not start (environment failure in 05), the first line 
 
 ## handoff.md
 
-The same content as the message, plus:
+The same content as the message, plus the `version: 1` line first and the lines below, and a final `## Message sent` block that holds the message exactly as posted. The orchestrator copies that block to the user when the stage's return lacks the text.
 
 ```markdown
 version: 1
@@ -110,11 +128,20 @@ version: 1
 - handed off: <date time>
 - port: <port>, pid: <pid>, started by this run: <yes | no>
 - files: <full list from git status, without dev artifacts>
+- committed, not pushed: <git -C <work tree> diff --name-only <start>..HEAD, or none>
+- added after handoff: <paths | none>
 - dev artifacts left out: <list or none>
 - schema.prisma: <from dev-server.json "schema">
 - server check: <alive | restarted, alive | stopped, not answering> at <date time>
+- checklist: <N> of <M> passed, or <N> of <M> passed (+<K> PASS (mock)) when a mock pass ran (same count as the message)
+- review: <the message's Review line: verdict at reviewedTo, then each open finding of `04b-review/review.json`, LOW included, one line each | not run (older run)>
 - evidence: <wslPath> (Linux: <html path>) | not built: <why>
 - ticket conflicts: <one line each, both sides and the side the change followed | none flagged>
+- behaviour defaults: <one line each, every `kind: behaviour` question in plan "Questions" without `answered:`, and the default the run took | none>
 ```
 
-Stage 07 compares the tree with "files" before it stages anything.
+"committed, not pushed": `<start>` is the `- start:` line of `<runs>/<RUN>/07-release/release-record.md` when its current release (the lines above `## Earlier releases`) has a `- pushed: no` line; otherwise write `none` without running git. When it is not `none`, the message gets the **Committed, not pushed** line under the diff lines, so the handoff still shows files already sitting in a local commit.
+
+"added after handoff": on a re-verify after a stage 07 checkpoint, copy the paths of the `- added after handoff:` line of the current release of `release-record.md` when that release has no `- pushed: yes` line; otherwise (no record, no such line, or a pushed release) write `none`. When it is not `none`, the message gets the **Added after handoff** line under the **Committed, not pushed** line.
+
+Stage 07 releases only the version stage 05 verified and stages the paths in "files" and "committed, not pushed" (`../../07-release/references/release-steps.md` "Release range and record").

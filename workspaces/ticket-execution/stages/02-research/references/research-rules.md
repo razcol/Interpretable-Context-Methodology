@@ -10,6 +10,7 @@
 - Live WordPress: what ACF has right now comes only from the wp-graphql commands in "Live WordPress" below. A `.gql` file is what the code selects, not what the schema has.
 - Import aliases: `code/jsconfig.json` (`@/*` is `components/*`, `baseUrl` is `./app`).
 - When a ticket image shows a page, find the page first, then the section inside it.
+- When the root's HEAD is not at the run's `<base ref>`, read code only at the base, with the commands in `../../../shared/repo-rows.md` "Code read at the base". The paths above are then paths at the base.
 
 ## Siblings
 
@@ -98,7 +99,8 @@ The skill never confirms these. Write them under `not settled`, never as schema 
 # <KEY> research
 
 - root: <root>, branch <current branch>, tree <clean or dirty: N files>
-- origin/<base>: <short hash>  (<base> from intake.md)
+- base ref: <base ref> (<remote | local | local, asked: "<words>" | commit>) <short hash>  (<base> from intake.md, resolved as `../../../shared/repo-rows.md` "Base forms" says)
+- code read at: <base ref | working tree>
 
 ## Per acceptance line
 1. <line from intake.md>

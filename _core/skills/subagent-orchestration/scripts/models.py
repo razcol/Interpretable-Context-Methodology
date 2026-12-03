@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Print the exact subagent call fields for a harness and tier, or check the mapping.
 
-  models.py pick  --harness {claude-code,cursor} --tier {light,mid,strong}
+  models.py pick  --harness {claude-code,cursor,kiro} --tier {light,mid,strong}
                   [--hardest] [--retry] [--readonly]
                   [--available SLUG,SLUG,...] [--json]
-  models.py table --harness {claude-code,cursor}
+  models.py table --harness {claude-code,cursor,kiro}
                   [--readonly] [--available SLUG,SLUG,...] [--json]
-  models.py check --harness {claude-code,cursor}
+  models.py check --harness {claude-code,cursor,kiro}
 
 Every slot in tiers.json is a ranked list of at most 3: the primary call fields plus
 "fallbacks", best fit first. Walk the list in order for availability fallback.
@@ -14,9 +14,9 @@ Every slot in tiers.json is a ranked list of at most 3: the primary call fields 
 Retrying past strong/hardest exits 2 (escalation ceiling reached; stop and report).
 table resolves all slots (light, mid, strong, strong/hardest) in one call at run start.
 check verifies every primary and fallback: valid effort for tier, never in "never",
-distinct retry primaries, and for cursor listed by `cursor-agent models`. When that
-command fails or lists nothing (offline, sandboxed) it prints SKIP and does not fail
-the slugs.
+distinct retry primaries, and for cursor listed by `cursor-agent models`, for kiro
+listed by `kiro-cli chat --list-models --format json`. When that command fails or
+lists nothing (offline, sandboxed) it prints SKIP and does not fail the slugs.
 Exit codes: 0 ok, 1 check found a problem, 2 bad request (unknown tier, ceiling
 reached, banned value, none of the top 3 available).
 Standard library only.
@@ -79,7 +79,7 @@ def floor_problems(entry, tier, harness, never):
     if banned(model, never):
         why.append(f"{model} is banned")
     effort = entry.get("effort")
-    if harness == "claude-code" and effort is None:
+    if harness in ("claude-code", "kiro") and effort is None:
         why.append("no effort")
     allowed_efforts = EFFORTS_BY_TIER.get(tier, ("medium", "high", "xhigh", "max"))
     if effort is not None and effort not in allowed_efforts:
@@ -200,6 +200,18 @@ def parse_slugs(text):
     return {m.group(1) for m in map(SLUG_LINE.match, text.splitlines()) if m}
 
 
+def parse_kiro_models(text):
+    start = text.find("{")
+    if start < 0:
+        return set()
+    try:
+        data, _ = json.JSONDecoder().raw_decode(text[start:])
+    except ValueError:
+        return set()
+    listed = data.get("models") if isinstance(data, dict) else None
+    return {m["model_id"] for m in listed or [] if isinstance(m, dict) and m.get("model_id")}
+
+
 def first_line(text):
     return next((line.strip()[:200] for line in text.splitlines() if line.strip()), "no output")
 
@@ -264,6 +276,28 @@ def check(args):
             note = "" if listed else " (not in cursor-agent models)"
             print(f"{'PASS' if ok else 'FAIL'} {name}: {entry.get('model')}{note}")
             problems += not listed
+    elif args.harness == "kiro":
+        if not shutil.which("kiro-cli"):
+            print("SKIP: kiro models not listable (kiro-cli not on PATH); models not verified")
+            return 1 if problems else 0
+        text, code, err = run(["kiro-cli", "chat", "--list-models", "--format", "json"])
+        ids = parse_kiro_models(text or "")
+        if text is None:
+            reason = err
+        elif code != 0:
+            reason = f"exit {code}: {first_line(text)}"
+        elif not ids:
+            reason = f"no models listed: {first_line(text)}"
+        else:
+            reason = None
+        if reason:
+            print(f"SKIP: kiro models not listable ({reason})")
+            return 1 if problems else 0
+        for name, entry, floor_ok in rows:
+            listed = entry.get("model") in ids
+            note = "" if listed else " (not in kiro-cli chat --list-models)"
+            print(f"{'PASS' if listed and floor_ok else 'FAIL'} {name}: {entry.get('model')} [{entry.get('subagent_type')}]{note}")
+            problems += not listed
     else:
         print("PASS claude-code: aliases haiku/sonnet/opus are fixed by the harness; nothing to list")
     return 1 if problems else 0
@@ -273,7 +307,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("pick")
-    a.add_argument("--harness", required=True, choices=["claude-code", "cursor"])
+    a.add_argument("--harness", required=True, choices=["claude-code", "cursor", "kiro"])
     a.add_argument("--tier", required=True, choices=list(TIER_ORDER))
     a.add_argument("--hardest", action="store_true")
     a.add_argument("--retry", action="store_true")
@@ -284,13 +318,13 @@ def main(argv=None):
     a.add_argument("--json", action="store_true", help="print the pick as JSON")
 
     t = sub.add_parser("table")
-    t.add_argument("--harness", required=True, choices=["claude-code", "cursor"])
+    t.add_argument("--harness", required=True, choices=["claude-code", "cursor", "kiro"])
     t.add_argument("--readonly", action="store_true")
     t.add_argument("--available", metavar="SLUG,SLUG,...")
     t.add_argument("--json", action="store_true")
 
     c = sub.add_parser("check")
-    c.add_argument("--harness", required=True, choices=["claude-code", "cursor"])
+    c.add_argument("--harness", required=True, choices=["claude-code", "cursor", "kiro"])
     args = p.parse_args(argv)
     if args.cmd == "pick":
         return pick(args)

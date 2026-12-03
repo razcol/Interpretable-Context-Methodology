@@ -13,11 +13,12 @@ Read one Jira ticket into files (description, images, repro, comments, links) an
 | Steps | `references/intake-steps.md` | Full file | Downloads, `intake.md` shape, re-runs |
 | Repos | `<data-root>/workspaces/ticket-execution/repos.md` | Table and "Notes" | Key to root and base |
 | Repo rows | `../../shared/repo-rows.md` | "Columns", "Rules" | How to read a row |
+| Run records | `../../shared/run-records.md` | "Identities" | Names, emails and phones as roles |
 | Jira skill | `../../../../_core/skills/jira-research/SKILL.md` | "ACLI", "Security notes" | Install, sign-in, untrusted content |
 
 ## Process
 
-1. The record's first line is `version: 1`. Run `intake.py` with full network access. On exit 3, check `acli jira auth status` and follow the jira-research skill. On exit 4, stop and say the key is wrong or not visible to you.
+1. The record's first line is `version: 1`. On an `image pass` (the brief says so), skip `intake.py`: read the images in `<runs>/<RUN>/01-intake/attachments/` and rewrite `intake.md` from the first pass's files. Otherwise run `intake.py` with full network access. On exit 3, check `acli jira auth status` and follow the jira-research skill. On exit 4, stop and say the key is wrong or not visible to you.
 2. Read `ticket.md` in full. Open every file in `<runs>/<RUN>/01-intake/attachments/` with the Read tool and look at it. A `![name](attachments/...)` link in `ticket.md` is not the image.
 3. Resolve the row from `<data-root>/workspaces/ticket-execution/repos.md` as `../../shared/repo-rows.md` "Rules" says. More than one row for the key and nothing in the ticket that picks one, or no row: stop and ask.
 4. If a previous pass of this run exists (an older `<runs>/<RUN>/01-intake/intake.md`), follow "Re-runs" in `references/intake-steps.md`. Do not read another run's folder.

@@ -1,6 +1,6 @@
 # Baseline steps
 
-`<ws>` is the workspace folder `../../../shared/tools.md` names (the brief gives its real path). `B` is `<checkout>/_core/skills/browser-cdp`, the browser-cdp folder of the same checkout (`<ws>/../../_core/skills/browser-cdp`). `R` is `<runs>/<RUN>/03b-baseline`. `<root>`, `<branch>`, `<path>`, `<base>` and `<app>` (the app root, `<work tree>/code`) come from `plan.md`. `<p>` is the run id in lowercase (`ond-123` or `ond-123--dev--try-a`).
+`<ws>` is the workspace folder `../../../shared/tools.md` names (the brief gives its real path). `B` is `<checkout>/_core/skills/browser-cdp`, the browser-cdp folder of the same checkout (`<ws>/../../_core/skills/browser-cdp`). `R` is `<runs>/<RUN>/03b-baseline`. `<root>`, `<branch>`, `<path>`, `<base>`, `<base ref>` (the plan's `base ref` line, `origin/<base>` when it has none) and `<app>` (the app root, `<work tree>/code`) come from `plan.md`. `<p>` is the run id in lowercase (`abc-1` or `abc-1--dev--try-a`).
 
 ## Write scope
 
@@ -14,20 +14,20 @@ Run these before any claim, server or browser, in this order. The first that hol
 |-------|-------------|
 | `plan.md` "Acceptance checklist" has no row whose check is screenshot, measure or interact on a known URL (every row is `view source`, `not checkable locally`, or has no URL) | `no UI-checkable rows` |
 | Every UI-checkable row sends a form and the root's "Form submits" in `<data-root>/workspaces/ticket-execution/repos.md` is `no` | `form submits: no` |
-| `git -C <worktree or root> rev-list --count origin/<base>..<branch>` is above 0, or `git status --short` of the app root lists edits, for a branch that already exists | `existing modified branch` |
+| `git -C <worktree or root> rev-list --count <base ref>..<branch>` is above 0, or `git status --short` of the app root lists edits, for a branch that already exists | `existing modified branch` |
 
-For the third check, use the branch from `plan.md` when it exists (`git -C <root> rev-parse --verify --quiet <branch>`). A branch or worktree that does not exist yet, or one that sits at `origin/<base>` with a clean tree, passes. Run `git -C <root> fetch origin` first (permission `all`).
+For the third check, use the branch from `plan.md` when it exists (`git -C <root> rev-parse --verify --quiet <branch>`). A branch or worktree that does not exist yet, or one that sits at `<base ref>` with a clean tree, passes. Run `git -C <root> fetch origin` first (permission `all`).
 
 When one holds, write the skipped record (see "Record") and return. No claim, no server, no browser.
 
 ## Claim, branch and worktree
 
-Follow `../../04-implement/references/work-tree.md`: "Claim" first (`run_claim.py target ... --path <work tree> --root <root> --branch <branch>`), then "Branch in the main tree" or "Worktree", creating `<branch>` from `origin/<base>`. A work tree already on `<branch>` at `origin/<base>` with a clean tree is reused. Create nothing else.
+Follow `../../04-implement/references/work-tree.md`: "Claim" first (`run_claim.py target ... --path <work tree> --root <root> --branch <branch>`), then "Branch in the main tree" or "Worktree", creating `<branch>` from `<base ref>`. A work tree already on `<branch>` at `<base ref>` with a clean tree is reused. Create nothing else.
 
 Then confirm the baseline is clean, and put the result in the record:
 
 ```bash
-git -C <work tree> rev-parse HEAD origin/<base>     # same hash
+git -C <work tree> rev-parse HEAD <base ref>        # same hash
 git -C <work tree> status --short                    # empty
 ```
 
@@ -101,10 +101,10 @@ version: 1
 # <KEY> baseline
 
 - status: captured
-- branch: <name> (created from origin/<base> <hash> | existing at <hash>, no commits ahead)
+- branch: <name> (created from <base ref> <hash> | existing at <hash>, no commits ahead)
 - work tree: <main tree at root | worktree path>
 - app root: <path>/code
-- clean base: HEAD <hash> = origin/<base> <hash>; `git status --short` empty
+- clean base: HEAD <hash> = <base ref> <hash>; `git status --short` empty
 - server: http://localhost:<port> from <app> (<started | reused>), left running
 - browser: profile <p>, CDP <CDP>, stopped
 - sign-ins: <N> (add `(1 retry on <page>)` when a page was retried once; 0 when no login)

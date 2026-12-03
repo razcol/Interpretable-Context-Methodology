@@ -18,12 +18,32 @@ Rules that belong to one key or repo. Each adds to the generic rules in `shared/
 - <repo name>: the review page is `<review route>`. Do not use `<route that does not show the change>`.
 - <repo name> lint: <files the repo's own config ignores, and when a lint run is done>.
 - Siblings: <repos that share one structure, where a feature often exists in one before another>. <Repos to leave out of a cross-repo survey unless you name them.>
+- <repo name> shared package: <installed package to search for helpers even when this repo is left out of the sibling survey>.
+- <repo name> re-verify scope: global <globs ...>; dynamic <globs ...>
+- <repo name> mock point: <file>: <what it overrides> (stage 05 may override this file when test data cannot reach a row; `stages/05-verify/references/verify-steps.md` "Temporary override")
+- <repo name> review rules: review-rules/<repo name>.md (in the data root, created by `setup`; read only when the repo's "Opted-in rules" row lists `repo-review-rules`; `shared/repo-rows.md` "Review rules")
 
 ## Lint
 
 | Repo | Command |
 |------|---------|
 | <repo name> | `<lint command, for example ./node_modules/.bin/eslint <files>, or none>` |
+
+## Format
+
+What the repo's pre-commit hook formats, so stage 04 formats the same way before the commit (`shared/repo-rows.md` "Format"). No row, or `none`, means no Format step.
+
+| Repo | Files | Write | Check |
+|------|-------|-------|-------|
+| <repo name> | <the hook's lint-staged globs, relative to code/, or none> | <command the pre-commit hook runs, from code/, for example ./node_modules/.bin/prettier --write --ignore-unknown <files>, or none> | <command that proves the hook will change nothing, for example ./node_modules/.bin/prettier --check --ignore-unknown <files>, or none> |
+
+## Opted-in rules
+
+Rules defined outside a repo's own code apply to a repo only when its row lists their ids (`shared/repo-rows.md` "Opted-in rules"). No row, or `none`, means none apply.
+
+| Repo | Rules |
+|------|-------|
+| <repo name> | <rule ids from shared/repo-rows.md "Opted-in rules", comma-separated, or none> |
 
 ## Test logins
 
