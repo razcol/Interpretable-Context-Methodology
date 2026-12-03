@@ -162,7 +162,7 @@ python3 <ws>/tools/extra_lint.py --work-tree <work tree> --base <base ref> --rep
 
 ## Figma (stage 03)
 
-Figma is read with `figma-cli`, a shell binary of the figma-section-fields workspace, through `execute_bash`. Kiro has no Figma MCP server, and no Figma skill exists. "No Figma tool in my tool list" does not mean Figma is unreadable: run the command below before telling anyone a design cannot be read.
+Figma is read with `figma-cli`, a shell binary of the figma-section-fields workspace, through `execute_bash`. No harness here (Cursor, Claude Code, Kiro) has a Figma MCP server, and no Figma skill exists. "No Figma tool in my tool list" does not mean Figma is unreadable: run the command below before telling anyone a design cannot be read.
 
 ```bash
 FIGMA="node --env-file=<figma env> <checkout>/workspaces/figma-section-fields/tools/figma-cli"
