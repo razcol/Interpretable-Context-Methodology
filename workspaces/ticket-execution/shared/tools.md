@@ -19,6 +19,7 @@ The chat is often rooted in the app repo, so the records, the browser and the ot
 | `version_snapshot.py` (every command) | `all` (it writes refs in a root outside the chat's folder) |
 | `reverify_scope.py` | `all` (it runs `version_snapshot.py diff` in a root outside the chat's folder) |
 | wp-graphql `python3 scripts/wp_graphql.py` (every command, run from the skill folder) | `all` |
+| figma-cli (every call) | `all` (it needs the network and reads the token file outside the chat's folder) |
 
 `git status`, `git diff` and reads need none. `dev_server.py status` needs `all`: a sandboxed status reports "not answering" when the server is up. Never restart on that result.
 
@@ -158,3 +159,20 @@ python3 <ws>/tools/extra_lint.py --work-tree <work tree> --base <base ref> --rep
 - A rules file is `{"version": 1, "_example": {...}, "rules": [...]}`; only `rules` is read. A rule is `{"id", "files": [globs], "pattern": regex on an added line, "message", "level": "block" | "flag"}`. Globs match the repo-relative path git prints: `**/` is zero or more folders, `*` stays in one folder, `{a,b}` expands. An id may be in only one of the two files.
 - Prints `{"ok", "enabled": [ids applied], "hits": [{"id", "file", "line", "text", "level"}], "blocking": N}`.
 - Exit 0 no `block` hit, 1 any `block` hit, 2 bad input: a rules file that is not valid JSON or has no `rules` list, a rule missing a field, a `level` other than `block` or `flag`, a `pattern` that does not compile, an id in both files, a `--work-tree` that is not a git work tree, or a `--base` that is not a commit. The error names the file and the rule.
+
+## Figma (stage 03)
+
+Figma is read with `figma-cli`, a shell binary of the figma-section-fields workspace, through `execute_bash`. Kiro has no Figma MCP server, and no Figma skill exists. "No Figma tool in my tool list" does not mean Figma is unreadable: run the command below before telling anyone a design cannot be read.
+
+```bash
+FIGMA="node --env-file=<figma env> <checkout>/workspaces/figma-section-fields/tools/figma-cli"
+$FIGMA inspect '<Figma URL>'
+$FIGMA export '<Figma URL>' --dump <runs>/<RUN>/03-plan/figma/node.json
+```
+
+- `<figma env>` is the path on the "Figma token file" line of `<data-root>/workspaces/figma-section-fields/repos.md`, with `~` expanded. The token is `FIGMA_ACCESS_TOKEN` in that file. Never `cat`, `echo` or `source` the file, never paste the token into a command or a record. Setup, the runtime and exit codes: `../../figma-section-fields/shared/figma-cli-setup.md` and `../../figma-section-fields/shared/export-contract.md`.
+- Use this checkout's binary (`<checkout>`, not another checkout's path). Put the URL in single quotes, because it contains `&`.
+- `inspect` prints layout, size, fills, strokes and fonts. It does not print effects. Shadows and blurs come from the `effects` of each node in the `--dump` JSON (`offset`, `radius`, `color`).
+- `render '<Figma URL>' --out <file>.png --scale 1` writes Figma's own PNG.
+- The Figma URL is the "Current design" line of `intake.md`. Write outputs under `<runs>/<RUN>/03-plan/figma/`, and copy the node id and every value the plan uses from there.
+- Exit 3 (token rejected) and 4 (no such node) mean stop and say which. Only a non-zero exit, or a node that is not in the file, means the design could not be read.
