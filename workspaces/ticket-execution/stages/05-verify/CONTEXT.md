@@ -42,7 +42,7 @@ Check each acceptance line in the running app with a headless browser, and recor
 | Real check | A PASS comes from a fresh browser context (after the root's documented sign-in when the page needs one) or from the served HTML of the acceptance screen. Any other session, and lint, are never a PASS |
 | Submits | No form was sent unless the root's "Form submits" is `yes`; each sent form has its response quoted |
 | Images | Each row tied to a ticket image has its screenshot opened and compared, differences listed |
-| Annotations | Every UI-changing row's post-change screenshot carries targeted, non-obstructing annotations with `applied: true` in the JSON `annotations` array (changed region only, no full-page box, no label covering key context), or `verify-report.md` gives the reason no selector applied. Each row with a baseline in `03b-baseline/shots/` notes the baseline comparison |
+| Annotations | Every UI-changing row's post-change screenshot carries targeted, non-obstructing annotations with `applied: true` in the JSON `annotations` array (changed region only, no full-page box, no label covering key context), or `verify-report.md` gives the reason no selector applied. Each shot has the baseline's framing (same viewport and selector or crop, same pixel size) and frames the changed region, not the whole page; `shots/` holds one file per row and width, and raw or full-page captures sit in `raw/`. Each row with a baseline in `03b-baseline/shots/` notes the baseline comparison |
 | Discriminates | Every change row with a baseline names the difference, or is FAIL or NOT VERIFIED under the Checks rule, or its plan row says cannot discriminate. A plan with no Kind column skips this row |
 | Errors | New console or page errors on the review URLs are listed. On a page behind a login they come from the sign-in call's `consoleErrors`. A `capture.js` result for that page is not evidence |
 | Clean | Browser stopped; dev server running; `git diff --cached` still empty |
@@ -58,5 +58,6 @@ Check each acceptance line in the running app with a headless browser, and recor
 | Artifact | Location | Format |
 |----------|----------|--------|
 | Report | `<runs>/<RUN>/05-verify/verify-report.md` | See `references/verify-steps.md` "Report" |
-| Screenshots | `<runs>/<RUN>/05-verify/shots/` | PNG, annotated, named `row<N>__<W>x<H>.png` like `03b-baseline/shots/` |
+| Screenshots | `<runs>/<RUN>/05-verify/shots/` | PNG, annotated, scoped to the changed region with the baseline's framing, one file per row and width, named `row<N>__<W>x<H>.png` like `03b-baseline/shots/` |
+| Raw captures | `<runs>/<RUN>/05-verify/raw/` | Full-page captures, uncropped sources, aborted tries and measure images. Never in `shots/` |
 | Server state | `<runs>/<RUN>/05-verify/dev-server.json`, `dev-server.log` | Written by `dev_server.py up`; stage 06 and `stop` read it |
