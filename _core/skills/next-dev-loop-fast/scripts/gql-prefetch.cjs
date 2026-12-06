@@ -5,7 +5,9 @@
 // Per page request (GET/HEAD, not /_next, /__nextjs, /api or a file), the first GraphQL call
 // starts, in parallel, the other GraphQL calls this path made on its previous render. Each
 // prefetched response is used at most once and only by the page request that started it; it is
-// dropped when that page's response closes. Nothing is cached across page requests.
+// dropped when that page's response closes. Nothing is cached across page requests. Only plan
+// entries recorded with the trigger's origin and header hash are prefetched (see fire()), so the
+// trigger's headers never go to another origin or stand in for other headers.
 //
 // Env: NDLF_PREFETCH (off|0|false = install nothing), NDLF_PREFETCH_LOG (absolute path, JSON Lines).
 // Header on the page request: `x-devloop-mode: off` = observe only for that request.
@@ -46,7 +48,7 @@ function install() {
   const als = new AsyncLocalStorage();
   const logPath = LOG_ENV && path.isAbsolute(LOG_ENV) ? LOG_ENV : '';
 
-  const plans = new Map(); // planKey -> [{key, url, body}]  (memory only, never headers)
+  const plans = new Map(); // planKey -> [{key, url, body, origin, hh}]  (memory only; hh is a hash, never headers)
   const guards = new Map(); // planKey -> rid holding the "one prefetch set at a time" guard
   let ridSeq = 0;
   let logFd = null;
@@ -123,6 +125,7 @@ function install() {
       url,
       body,
       key,
+      origin: u.origin, // scheme + host + port
       op: m ? m[1] : '',
       qk: sha256(key).slice(0, 16),
       hh: sha256(JSON.stringify(headers)),
@@ -165,7 +168,7 @@ function install() {
       t0: Date.now(),
       res,
       closed: false,
-      calls: [], // recorded calls of this page: {key, url, body}
+      calls: [], // recorded calls of this page: {key, url, body, origin, hh}
       planned: plan ? plan.length : 0,
       plan,
       fired: 0,
@@ -200,7 +203,7 @@ function install() {
       for (const c of ctx.calls) {
         if (seen.has(c.key)) continue;
         seen.add(c.key);
-        entries.push({ key: c.key, url: c.url, body: c.body });
+        entries.push({ key: c.key, url: c.url, body: c.body, origin: c.origin, hh: c.hh });
         if (entries.length >= MAX_PLAN_ENTRIES) break;
       }
       plans.delete(ctx.planKey);
@@ -263,6 +266,9 @@ function install() {
     ctx.ac = new AbortController();
     for (const entry of ctx.plan) {
       if (entry.key === call.key || ctx.pre.has(entry.key)) continue;
+      // The trigger's headers go only to entries recorded with the same origin and the same header
+      // hash. Any other entry is not prefetched; the app's own call goes to the network as usual.
+      if (entry.origin !== call.origin || entry.hh !== call.hh) continue;
       if (ctx.firstPrefetchMs === null) ctx.firstPrefetchMs = Date.now() - ctx.t0;
       const promise = startPrefetch(ctx, entry);
       ctx.pre.set(entry.key, { hh: call.hh, promise });
@@ -351,13 +357,13 @@ function install() {
     const call = classify(input, init);
     if (!call) return null;
     if (ctx.mode === 'preview' || ctx.mode === 'rsc') {
-      ctx.calls.push({ key: call.key, url: call.url, body: call.body });
+      ctx.calls.push({ key: call.key, url: call.url, body: call.body, origin: call.origin, hh: call.hh });
       return null;
     }
     call.init = init;
     call.trigger = !ctx.triggerSeen;
     ctx.triggerSeen = true;
-    ctx.calls.push({ key: call.key, url: call.url, body: call.body });
+    ctx.calls.push({ key: call.key, url: call.url, body: call.body, origin: call.origin, hh: call.hh });
     if (ctx.mode === 'on' && call.trigger && ctx.plan && ctx.plan.length) fire(ctx, call);
     let stored = null;
     if (ctx.mode === 'on' && !ctx.guarded && ctx.pre.has(call.key)) {

@@ -1,7 +1,8 @@
 'use strict';
 // Fixture "page app" for the gql-prefetch tests, run as
 //   node --require ../scripts/gql-prefetch.cjs fixtures/app-server.cjs
-// Env: GQL_URL (fixture CMS), APP_GQL_TOKEN, APP_GQL_TOKEN_ALT (bearer tokens sent to the CMS).
+// Env: GQL_URL (fixture CMS), GQL_URL_2 (a second fixture GraphQL origin),
+// APP_GQL_TOKEN, APP_GQL_TOKEN_ALT (bearer tokens sent to the CMS).
 // Binds 127.0.0.1 port 0 and prints {"port": N}. Answers only fixed fields it computed itself
 // (op name it called, n, SHA-256 of the body it got, status, booleans); never upstream text or headers.
 
@@ -9,12 +10,14 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 
 const GQL_URL = process.env.GQL_URL;
+const GQL_URL_2 = process.env.GQL_URL_2 || '';
 const TOKEN = process.env.APP_GQL_TOKEN || '';
 const TOKEN_ALT = process.env.APP_GQL_TOKEN_ALT || '';
 const MARK = Symbol.for('ndlf.gql-prefetch.v1');
 const JSON_TYPE = 'application/json; charset=utf-8';
 
-const cfg = { drop: [], altAuth: [], chainVar: 'a1' };
+// other: ops sent to GQL_URL_2; otherAuth: 'none' (no authorization header) or 'same' (the CMS headers).
+const cfg = { drop: [], altAuth: [], chainVar: 'a1', other: [], otherAuth: 'none' };
 
 // Jobs run from a timer created at load time, so they run outside any page request context.
 const outsideQueue = [];
@@ -24,14 +27,14 @@ setInterval(() => {
 
 async function gql(op, query, variables, opts = {}) {
   const token = cfg.altAuth.includes(op) ? TOKEN_ALT : TOKEN;
-  const init = {
-    method: opts.method || 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-    cache: 'no-store',
-  };
-  let url = GQL_URL;
+  const other = cfg.other.includes(op);
+  const headers = { 'content-type': 'application/json' };
+  if (!other || cfg.otherAuth === 'same') headers.authorization = `Bearer ${token}`;
+  const init = { method: opts.method || 'POST', headers, cache: 'no-store' };
+  const base = other ? GQL_URL_2 : GQL_URL;
+  let url = base;
   if (init.method === 'POST') init.body = JSON.stringify({ query, variables });
-  else url = `${GQL_URL}?query=${encodeURIComponent(query)}`;
+  else url = `${base}?query=${encodeURIComponent(query)}`;
   const r = await globalThis.fetch(url, init);
   const text = await r.text();
   let n = null;
@@ -137,6 +140,8 @@ const server = http.createServer(async (req, res) => {
       if (Array.isArray(c.drop)) cfg.drop = c.drop.map(String);
       if (Array.isArray(c.altAuth)) cfg.altAuth = c.altAuth.map(String);
       if (typeof c.chainVar === 'string') cfg.chainVar = c.chainVar;
+      if (Array.isArray(c.other)) cfg.other = c.other.map(String);
+      if (c.otherAuth === 'none' || c.otherAuth === 'same') cfg.otherAuth = c.otherAuth;
       return send(res, 200, { ok: true });
     }
     if (u.pathname.startsWith('/_next/')) {

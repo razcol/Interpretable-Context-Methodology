@@ -45,6 +45,7 @@ function request(port, method, urlPath, { headers = {}, body } = {}) {
 
 async function setup(t, { env = {} } = {}) {
   const cms = await startGraphqlServer();
+  const cms2 = await startGraphqlServer(); // a second GraphQL origin (another port)
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ndlf-test-'));
   const log = path.join(dir, 'gql-prefetch.jsonl');
   const tokens = { main: token(), alt: token() };
@@ -52,6 +53,7 @@ async function setup(t, { env = {} } = {}) {
     env: {
       PATH: process.env.PATH || '',
       GQL_URL: cms.url,
+      GQL_URL_2: cms2.url,
       APP_GQL_TOKEN: tokens.main,
       APP_GQL_TOKEN_ALT: tokens.alt,
       NDLF_PREFETCH: 'on',
@@ -73,6 +75,7 @@ async function setup(t, { env = {} } = {}) {
   t.after(async () => {
     child.kill('SIGKILL');
     await cms.close();
+    await cms2.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -105,19 +108,25 @@ async function setup(t, { env = {} } = {}) {
     config: (c) => request(port, 'POST', '/api/config', { body: c, headers: { 'content-type': 'application/json' } }),
     control: (c) => request(cmsPort, 'POST', '/__control', { body: c, headers: { 'content-type': 'application/json' } }),
     calls: async () => (await request(cmsPort, 'GET', '/__calls')).json,
+    calls2: async () => (await request(cms2.port, 'GET', '/__calls')).json,
   };
 }
 
 const pagesOf = (all, p) => all.filter((l) => l.ev === 'page' && (!p || l.path === p));
 const gqlOf = (all, page) => all.filter((l) => l.ev === 'gql' && l.rid === page.rid && l.pid === page.pid);
 const byOp = (res, op) => res.json.calls.filter((c) => c.op === op);
-const authHash = (tok) => crypto.createHash('sha256').update(`Bearer ${tok}`).digest('hex').slice(0, 16);
+const hash16 = (text) => crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
+const authHash = (tok) => hash16(`Bearer ${tok}`);
+const NO_AUTH = hash16(''); // fixture hh of a call without an authorization header
 
-// Calls that reached the CMS while the trigger of the same render was still in flight.
-function earlyCalls(calls, sinceMs) {
-  const mine = calls.filter((c) => c.at >= sinceMs);
+// Calls of one render that reached the CMS while that render's trigger was still in flight.
+// `from`..`to` are indexes into the CMS call list (taken with s.calls() between renders), and
+// "in flight" is n <= trigger.last (the CMS counter when the trigger finished). No clock times:
+// a previous render's last call can share a millisecond with the next render's start.
+function earlyCalls(calls, from, to = calls.length) {
+  const mine = calls.slice(from, to);
   const trig = mine.find((c) => c.op === 'Trigger');
-  return mine.filter((c) => c !== trig && c.at < trig.done).length;
+  return mine.filter((c) => c !== trig && c.n <= trig.last).length;
 }
 
 test('match key: identical calls served; different variable or auth header not', async (t) => {
@@ -288,15 +297,19 @@ test('kill switch: NDLF_PREFETCH off values install nothing and write no log', a
       await s.control({ delays: { Trigger: 100 } });
       const w = await s.page('/fetch-wrapped');
       assert.equal(w.json.calls.wrapped, false);
-      const starts = [];
+      const marks = [];
       for (let i = 0; i < 3; i += 1) {
-        starts.push(Date.now());
+        marks.push((await s.calls()).length);
         assert.equal((await s.page('/page')).status, 200);
       }
       await sleep(100);
       assert.equal(fs.existsSync(s.log), false, 'no log file');
       const calls = await s.calls();
-      for (const t0 of starts) assert.equal(earlyCalls(calls, t0), 0);
+      marks.push(calls.length);
+      for (let i = 0; i < 3; i += 1) {
+        assert.equal(marks[i + 1] - marks[i], 5, 'one render = 5 CMS calls');
+        assert.equal(earlyCalls(calls, marks[i], marks[i + 1]), 0);
+      }
     });
   }
   await t.test('NDLF_PREFETCH=on control: prefetches arrive during the trigger', async (tt) => {
@@ -304,9 +317,9 @@ test('kill switch: NDLF_PREFETCH off values install nothing and write no log', a
     await s.control({ delays: { Trigger: 100 } });
     assert.equal((await s.page('/fetch-wrapped')).json.calls.wrapped, true);
     await s.page('/page');
-    const t2 = Date.now();
+    const mark = (await s.calls()).length;
     await s.page('/page');
-    assert.equal(earlyCalls(await s.calls(), t2), 4);
+    assert.equal(earlyCalls(await s.calls(), mark), 4);
   });
 });
 
@@ -316,7 +329,7 @@ test('kill switch: x-devloop-mode off observes only and leaves the plan unchange
   await s.page('/page');
   await s.settle(1);
   await s.config({ drop: ['ParB'] });
-  const tOff = Date.now();
+  const mark = (await s.calls()).length;
   await s.page('/page', { 'x-devloop-mode': 'OFF' });
   let all = await s.settle(2);
   const off = pagesOf(all, '/page')[1];
@@ -331,7 +344,7 @@ test('kill switch: x-devloop-mode off observes only and leaves the plan unchange
     assert.equal(l.src, 'network');
     assert.match(l.sha, /^[0-9a-f]{64}$/);
   }
-  assert.equal(earlyCalls(await s.calls(), tOff), 0);
+  assert.equal(earlyCalls(await s.calls(), mark), 0);
   await s.config({ drop: [] });
   await s.page('/page');
   all = await s.settle(3);
@@ -410,4 +423,74 @@ test('unused prefetches are counted and never served later; served bytes are exa
   const parB = gqlOf(all, p3).find((l) => l.op === 'ParB');
   assert.equal(parB.src, 'network');
   assert.equal(p3.unused, 0);
+});
+
+test('origin rule: an entry on another GraphQL origin is never prefetched; same-origin entries still hit', async (t) => {
+  // 'none': the app calls the second origin without auth. 'same': with the CMS headers, so the
+  // header hash matches the trigger's and only the origin differs.
+  for (const otherAuth of ['none', 'same']) {
+    await t.test(`second origin, otherAuth=${otherAuth}`, async (tt) => {
+      const s = await setup(tt);
+      await s.config({ other: ['ParB'], otherAuth });
+      await s.page('/page');
+      await s.settle(1);
+      const mark = (await s.calls()).length;
+      const r2 = await s.page('/page');
+      const all = await s.settle(2);
+      const p2 = pagesOf(all, '/page')[1];
+      assert.equal(p2.planned, 5);
+      assert.equal(p2.fired, 3, 'ChainA, ChainB, ParA only');
+      assert.equal(p2.hits, 3);
+      assert.equal(p2.misses, 2);
+      assert.equal(p2.rejected, 0);
+      assert.equal(p2.unused, 0);
+      const g = Object.fromEntries(gqlOf(all, p2).map((l) => [l.op, l]));
+      assert.equal(g.ParB.src, 'network');
+      assert.equal(g.ParB.rej, null);
+
+      // (a) the second origin got only the app's own call per render: no prefetch, no CMS auth.
+      const other = await s.calls2();
+      assert.deepEqual(other.map((c) => c.op), ['ParB', 'ParB']);
+      assert.equal(byOp(r2, 'ParB')[0].n, other[1].n);
+      const expectHh = otherAuth === 'none' ? NO_AUTH : authHash(s.tokens.main);
+      for (const c of other) assert.equal(c.hh, expectHh, 'second origin saw only the headers the app sent it (none: no authorization)');
+
+      // (c) same-origin entries are still served from prefetches made with the trigger's auth.
+      const render2 = (await s.calls()).slice(mark);
+      assert.equal(render2.filter((c) => c.op === 'ParB').length, 0, 'ParB never sent to the CMS origin');
+      for (const op of ['ChainA', 'ChainB', 'ParA']) {
+        assert.equal(g[op].src, 'prefetch', op);
+        const sent = render2.filter((c) => c.op === op);
+        assert.equal(sent.length, 1, op);
+        assert.equal(sent[0].hh, authHash(s.tokens.main), op);
+        assert.equal(byOp(r2, op)[0].n, sent[0].n, op);
+      }
+    });
+  }
+});
+
+test('header rule: a same-origin entry recorded with other headers is not prefetched', async (t) => {
+  const s = await setup(t);
+  await s.config({ altAuth: ['ParA'] });
+  await s.page('/page');
+  await s.settle(1);
+  const mark = (await s.calls()).length;
+  const r2 = await s.page('/page');
+  const all = await s.settle(2);
+  const p2 = pagesOf(all, '/page')[1];
+  assert.equal(p2.planned, 5);
+  assert.equal(p2.fired, 3, 'ParA (recorded with the alt auth) not fired');
+  assert.equal(p2.hits, 3);
+  assert.equal(p2.misses, 2);
+  assert.equal(p2.rejected, 0, 'nothing fired that the header check had to reject');
+  assert.equal(p2.unused, 0);
+  const g = Object.fromEntries(gqlOf(all, p2).map((l) => [l.op, l]));
+  assert.equal(g.ParA.src, 'network');
+  assert.equal(g.ParA.rej, null);
+  for (const op of ['ChainA', 'ChainB', 'ParB']) assert.equal(g[op].src, 'prefetch', op);
+
+  const parA = (await s.calls()).slice(mark).filter((c) => c.op === 'ParA');
+  assert.equal(parA.length, 1, 'only the app call reached the CMS');
+  assert.equal(parA[0].hh, authHash(s.tokens.alt), 'with the app call auth, never the trigger auth');
+  assert.equal(byOp(r2, 'ParA')[0].n, parA[0].n);
 });

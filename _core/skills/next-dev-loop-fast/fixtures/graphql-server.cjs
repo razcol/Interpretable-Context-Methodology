@@ -2,7 +2,8 @@
 // Local fixture CMS for the gql-prefetch tests. Binds 127.0.0.1 only; test use only.
 //   POST|GET /graphql  canned JSON {data: {op, n, id, secret}}; n is a per-call counter
 //   POST /__control    {reset, secret, faults: {<op>: {status|errors|dataNull|destroy, times}}, delays: {<op>: ms}}
-//   GET  /__calls      [{op, n, method, at, done, hh, sha}] (hh = hash of the authorization header)
+//   GET  /__calls      [{op, n, method, at, done, last, hh, sha}] (hh = hash of the authorization header;
+//                      last = the counter n when this call finished, so n <= last means arrived before)
 // Usage: node fixtures/graphql-server.cjs   (prints {"port": N} on stdout)
 
 const http = require('node:http');
@@ -82,6 +83,7 @@ function startGraphqlServer() {
         method: req.method,
         at: Date.now(),
         done: null,
+        last: null,
         hh: sha256(String(req.headers.authorization || '')).slice(0, 16),
         sha: null,
       };
@@ -95,6 +97,7 @@ function startGraphqlServer() {
         f.times -= 1;
         if (f.destroy) {
           call.done = Date.now();
+          call.last = state.n;
           req.socket.destroy();
           return undefined;
         }
@@ -110,6 +113,7 @@ function startGraphqlServer() {
       const text = send(res, status, payload);
       call.sha = sha256(text);
       call.done = Date.now();
+      call.last = state.n;
       return undefined;
     } catch {
       if (!res.headersSent) send(res, 400, { error: 'bad request' });

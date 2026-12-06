@@ -8,8 +8,9 @@ What `scripts/gql-prefetch.cjs` guarantees. The code is the source of truth; `sc
 2. **Single use.** The map entry is removed when an app call claims it. A second identical call in the same page goes to the network.
 3. **Exact match.** An app call takes a prefetch only when the full URL, the full request body (query text and variables) and the request-header hash all equal the prefetch's. A different variable never takes a neighbour's response.
 4. **Valid answers only.** A prefetch is used only when its status is 200, its body is JSON, it has no GraphQL `errors` key and `data` is not null. Anything else is discarded and the app's call is fetched normally.
-5. **Plans hold no responses and no headers.** A plan is the list of URL and body texts a path called on its last render. It stays in memory, so it is lost when the server restarts. The first load of a path after a start learns the plan and is not faster.
-6. **Fails open.** When the page context is missing, `AsyncLocalStorage`, `fetch` or `Response` is absent, or any internal step throws, the call goes to the original `fetch` with the original arguments.
+5. **Plans hold no responses and no headers.** A plan is the list of URL and body texts a path called on its last render, each with its origin and header hash (a hash, never the header values). It stays in memory, so it is lost when the server restarts. The first load of a path after a start learns the plan and is not faster.
+6. **Trigger headers stay with matching calls.** The trigger's headers are sent only for plan entries recorded with the trigger's origin (scheme, host and port) and the trigger's header hash. Other entries are not prefetched, so their app calls go to the network as usual. Rule: `fire()` in `scripts/gql-prefetch.cjs`.
+7. **Fails open.** When the page context is missing, `AsyncLocalStorage`, `fetch` or `Response` is absent, or any internal step throws, the call goes to the original `fetch` with the original arguments.
 
 ## What changes about timing
 
@@ -21,7 +22,7 @@ Prefetches start during the same page request, when the app makes its first Grap
 |------|-------|
 | URL | The string the app passed to `fetch` (a `URL` object counts as its `href`) |
 | Body | The request body text, byte for byte |
-| Header hash | SHA-256 of the sorted, lower-cased header name and value pairs of the call. The prefetch uses the pairs of the first call of the page (the trigger). A different hash is rejected with reason `header` |
+| Header hash | SHA-256 of the sorted, lower-cased header name and value pairs of the call. The prefetch uses the pairs of the first call of the page (the trigger), and only for entries whose recorded hash equals the trigger's (guarantee 6). An app call whose hash differs from its prefetch's is still rejected with reason `header` |
 | Log key `qk` | First 16 hex characters of SHA-256 of `URL + "\n" + body`. Header values and the header hash are never logged |
 
 ## Page requests
