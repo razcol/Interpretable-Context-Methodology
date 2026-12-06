@@ -254,6 +254,11 @@ def cmd_build(args):
     reason = refuse_production_env()
     if reason:
         out(2, error=reason)
+    for f in (pkg_file, lock_file):
+        try:
+            read_json(f)
+        except ValueError as err:
+            out(2, error=f"{f.name} is not valid JSON: {err}")
     root = cache_root(args)
     sha = sha256_file(lock_file)
     final = template_dir(root, sha)
@@ -275,8 +280,11 @@ def cmd_build(args):
             if src.is_file():
                 (code / rel).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, code / rel)
-        top = subprocess.run(["git", "-C", str(scratch), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
-        if top.returncode == 0:
+        try:
+            top = subprocess.run(["git", "-C", str(scratch), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+        except OSError:  # no git on PATH: nothing can be a git repo for husky to edit
+            top = None
+        if top is not None and top.returncode == 0:
             out(2, error="the cache root is inside a git repository; husky would edit that repository's config",
                 repo=top.stdout.strip())
         log = Path(args.log) if args.log else scratch / "npm-ci.log"
@@ -511,8 +519,7 @@ def cmd_prune(args):
             try:
                 if SHA.match(t.name):
                     with Lock(root, t.name, shared=False, wait=0):
-                        rmtree(t)
-                        Path(root, f"{t.name}.lock").unlink(missing_ok=True)
+                        rmtree(t)  # the lock file goes in the sweep below, not while we hold it
                 else:
                     rmtree(t)
             except TimeoutError:

@@ -542,6 +542,22 @@ class NmTemplateTests(unittest.TestCase):
             self.assertEqual(dev_server.install_or_template("/x", "/y", False), (["npm", "ci"], 0, None))
         tpl.assert_not_called()
 
+    def test_reused_server_reports_nm_template_not_needed(self):
+        wt = self.app("wt")
+        args = argparse.Namespace(app_root=str(wt), state=str(self.tmp / "run" / "s.json"), port=3000, path="/",
+                                  timeout=5, keep_schema=False, nm_template=True)
+        match = {"port": 3123, "pid": 1}
+        record = {"pid": 1, "listenerPid": 2, "startedByUs": False, "log": "l"}
+        buf = io.StringIO()
+        with mock.patch.object(dev_server, "split", return_value=([match], [])), \
+                mock.patch.object(dev_server, "reuse_record", return_value=record), \
+                mock.patch.object(dev_server, "preload_of", return_value=(None, False)), \
+                mock.patch.object(dev_server, "wait_reused", return_value=(True, 200)), \
+                contextlib.redirect_stdout(buf), self.assertRaises(SystemExit) as exc:
+            dev_server.cmd_up(args)
+        self.assertEqual(exc.exception.code, 0)
+        self.assertEqual(json.loads(buf.getvalue())["nmTemplate"], {"result": "not needed"})
+
     def test_up_passes_the_flag_on(self):
         wt = self.app("wt")
         args = argparse.Namespace(app_root=str(wt), state=str(self.tmp / "run" / "s.json"), port=3000, path="/",

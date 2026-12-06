@@ -252,7 +252,10 @@ def template_copy(app_root, log):
     try:
         stdout, _ = proc.communicate(timeout=NM_TEMPLATE_TIMEOUT)
     except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:  # exited between the timeout and the kill
+            pass
         proc.communicate()
         for left in Path(app_root).glob(".node_modules.nmtpl-*"):
             shutil.rmtree(left, ignore_errors=True)
@@ -383,6 +386,7 @@ def cmd_up(args):
     state.parent.mkdir(parents=True, exist_ok=True)
     log = str(state.with_suffix(".log"))
 
+    use_template = getattr(args, "nm_template", False)
     matches, others = split(app_root)
     if matches:
         match = sorted(matches, key=lambda m: m["port"])[0]
@@ -398,14 +402,13 @@ def cmd_up(args):
         if not ok:
             out(7, error=f"reused server: no answer below 500 on {args.path} after {args.timeout}s", reused=True, attempts=0,
                 port=port, pid=record["pid"], listenerPid=record["listenerPid"], httpStatus=status,
-                state=str(state), log=record["log"], **extra)
+                state=str(state), log=record["log"], **extra, **nm_fields(use_template, None))
         out(0, reused=True, attempts=0, port=port, pid=record["pid"], listenerPid=record["listenerPid"],
             url=f"http://localhost:{port}{args.path}", httpStatus=status, others=others,
-            startedByUs=record["startedByUs"], state=str(state), **extra)
+            startedByUs=record["startedByUs"], state=str(state), **extra, **nm_fields(use_template, None))
 
     installed = None
     nm_info = None
-    use_template = getattr(args, "nm_template", False)
     if not Path(app_root, "node_modules").is_dir():
         cmd, code, nm_info = install_or_template(app_root, log, use_template)
         installed = " ".join(cmd)

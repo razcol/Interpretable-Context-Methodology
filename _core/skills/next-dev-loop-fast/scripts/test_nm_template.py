@@ -189,6 +189,14 @@ class BuildTests(Base):
         self.assertEqual([c for c in self.logged() if c.startswith("ci")], [])
         self.assertEqual(list((repo / "cache").iterdir()) if (repo / "cache").exists() else [], [])
 
+    def test_invalid_package_json_is_refused_without_npm(self):
+        app = self.app()
+        (app / "package.json").write_text("{not json")
+        code, data, _ = self.build(app)
+        self.assertEqual(code, 2)
+        self.assertIn("not valid JSON", data["error"])
+        self.assertEqual([c for c in self.logged() if c.startswith("ci")], [])
+
     def test_failing_npm_ci_leaves_nothing(self):
         app = self.app()
         code, data, _ = self.build(app, env={"NPM_FAKE_EXIT": "1"})
@@ -429,6 +437,15 @@ class CacheTests(Base):
         self.assertEqual(set(data["removed"]), {"b" * 64, "c" * 64})
         self.assertTrue(newest.exists() and (foreign / "keep.txt").exists())
         self.assertFalse(old1.exists() or old2.exists())
+
+    def test_prune_apply_keeps_the_lock_file_until_the_sweep(self):
+        self.make("a", 1)
+        old = self.make("b", 30)
+        lock = self.cache / f"{'b' * 64}.lock"
+        lock.write_text("")
+        _, data, _ = self.nm("prune", "--cache-root", self.cache, "--apply")
+        self.assertEqual(data["removed"], ["b" * 64])
+        self.assertFalse(old.exists() or lock.exists())  # swept after the template went, not while it was held
 
     def test_prune_keeps_the_newest_even_when_old(self):
         only = self.make("a", 90)

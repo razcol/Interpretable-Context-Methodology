@@ -41,9 +41,9 @@ NDLF_PREFETCH=on NDLF_PREFETCH_LOG=<absolute log path> NEXT_LIFECYCLE=dev ./node
 
 ## 2b. Fresh worktree: node_modules template
 
-A worktree without `node_modules` copies a verified template instead of running `npm ci` (about 3 minutes saved on ora). Opt-in, never automatic:
+A worktree without `node_modules` copies a verified template instead of running `npm ci` (trial on ora: `npm ci` 24 to 54 s, copy about 3 s, so about 20 to 50 s saved per new worktree). Opt-in, never automatic:
 
-- Once per new lockfile, by hand: `python3 <checkout>/_core/skills/next-dev-loop-fast/scripts/nm_template.py build --app-root <dir>`. It needs the registry token env var and about 1.4 GB (ora).
+- Once per new lockfile, by hand: `python3 <checkout>/_core/skills/next-dev-loop-fast/scripts/nm_template.py build --app-root <dir>`. It needs the registry token env var and about 1 to 1.4 GB (ora).
 - In ticket-execution: `dev_server.py install|up --nm-template`. Elsewhere: `nm_template.py copy --app-root <dir>` before `npm run dev`.
 - A copy is used only when the template's lockfile matches. Otherwise `npm ci` runs as before. Say which one ran in the record.
 - Cache size and cleanup (`list`, `prune`), the match rules and the `.prisma` note: `references/nm-template.md`.
