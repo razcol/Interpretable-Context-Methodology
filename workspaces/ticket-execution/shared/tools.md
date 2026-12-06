@@ -11,6 +11,7 @@ The chat is often rooted in the app repo, so the records, the browser and the ot
 | `intake.py` | `full_network` |
 | `git fetch`, `git worktree add`, any git that writes in a root outside the chat's folder | `all` |
 | `dev_server.py status`, `up`, `down` and `install` | `all` (`up` as a background command; `install` needs the network) |
+| `preflight.py check` and `prefetch_report.py` of the next-dev-loop-fast skill | `all` (`check` reads the process table and runs `run_claim.py list`; the report reads a log in the data root) |
 | browser-cdp `browser.js` and every script that connects to it | `all` |
 | `curl` to `localhost` | `all` |
 | `npm run lint` or `npx eslint` in an app root | `all` |
@@ -88,7 +89,7 @@ C list    --ws ticket-execution                                                 
 
 ```bash
 python3 <ws>/tools/dev_server.py status --app-root <app root>
-python3 <ws>/tools/dev_server.py up --app-root <app root> --state <runs>/<RUN>/05-verify/dev-server.json --port <run's dev port> --path <first review path>
+python3 <ws>/tools/dev_server.py up --app-root <app root> --state <runs>/<RUN>/05-verify/dev-server.json --port <run's dev port> --path <first review path> [--preload]
 python3 <ws>/tools/dev_server.py down --state <runs>/<RUN>/05-verify/dev-server.json
 python3 <ws>/tools/dev_server.py install --app-root <app root> --log <runs>/<RUN>/04-implement/install.log
 ```
@@ -103,6 +104,9 @@ python3 <ws>/tools/dev_server.py install --app-root <app root> --log <runs>/<RUN
 - Exit 0 ok, 2 bad arguments or no free port, 5 install failed, 6 the server exited (read `tail`), 7 no answer before the timeout.
 - Exit 0 means the starter returned. `httpStatus` in that JSON is the startup request. A later notice that this command finished is the starter ending. It does not mean the server stopped, and it does not mean a new browser still gets the review screen. Check with `status`, then request the review path again.
 - `down` stops only a server `up` started for this key (`startedByUs` true).
+- `--preload` (opt-in) starts the server with the GraphQL plan prefetch of `../../../_core/skills/next-dev-loop-fast/SKILL.md` in the environment of that server's process group only, and nowhere else. Pass it when `repos.md` Notes has `<repo or KEY> dev prefetch: on` (`repo-rows.md` "Rules"); a restart in stage 06 repeats it when the state file has a `preload` entry. The JSON then has `preload` and `prefetchLog`, the file `<state folder>/gql-prefetch.jsonl`. `preload` is `on` after a fresh start; for a reused server it is `on`, `off` (this run started it without the flag) or `unknown` (another server's). A reused server is never restarted for the flag. Exit 2 when the preload script is missing. What the prefetch guarantees is in that skill's `references/freshness-contract.md`.
+- `curl` against the dev server always sends `-H 'Cache-Control: no-cache'`.
+- Pre-flight and the log summary come from that skill too: `python3 <checkout>/_core/skills/next-dev-loop-fast/scripts/preflight.py check` and `python3 <checkout>/_core/skills/next-dev-loop-fast/scripts/prefetch_report.py --log <prefetchLog>`. Both only read.
 - `install` (stage 04, before Format) runs the same install as `up` only when `<app root>/node_modules` is missing and prints `installed`: the command, or `null` when nothing ran. Exit 2 without `package.json`, 5 when the install fails (with `log` and `tail`).
 
 ## version_snapshot.py (stages 04, 05, 07, and stop)

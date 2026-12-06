@@ -50,6 +50,8 @@ python3 <ws>/tools/dev_server.py up --app-root <app> --state $R/dev-server.json 
 
 `up` reuses the dev server `03b-baseline` started when it still runs on the same `<app>`; the JSON `port` is then that server's port.
 
+Add `--preload` when `repos.md` Notes has `<repo or KEY> dev prefetch: on` (`../../shared/repo-rows.md`). A reused server keeps the flag it was started with: the JSON `preload` says `on`, `off` or `unknown`, the report says which, and the server is never restarted for it. Rules for the prefetch: `../../../../_core/skills/next-dev-loop-fast/SKILL.md` "Freshness rules".
+
 Run it as a background shell command with no sandbox and full network, then wait for the JSON (up to 10 minutes on a fresh worktree). Use `port` from the JSON for every URL below (it differs from `<DEV>` when `up` reused this app root's server). On exit 6 or 7, read `tail` and the log, fix what the change broke, and run `up` again. An environment failure (AWS, database, VPN) is not the change: record it, mark the rows NOT VERIFIED, and return. Stage 06 reports it.
 
 ## Checks
@@ -59,7 +61,7 @@ Run it as a background shell command with no sandbox and full network, then wait
 | screenshot | `node $B/scripts/screenshot.js --profile <p> --url "http://localhost:<port><path>" --viewports <W>x<H>,... [--selector '<css>'] --name row<N> --out-dir $R/shots [--annotations '[...]']` (see "Annotated screenshots") |
 | measure | `node $B/scripts/measure.js --profile <p> --url "http://localhost:<port><path>" --viewports ... [--selector '<css>'] --name row<N> --out-dir $R/shots --timeout 60000` (exit 11 is FAIL; `overflowPx` per width) |
 | interact | `node $B/scripts/interact.js --profile <p> --url "http://localhost:<port><path>" --steps '[...]'` with `assert_*` steps for the expected result |
-| view source | `curl -s "http://localhost:<port><path>"` and search the served HTML for the asked markup (heading level, `alt`, `loading="lazy"`, text present in the source) |
+| view source | `curl -s -H 'Cache-Control: no-cache' "http://localhost:<port><path>"` and search the served HTML for the asked markup (heading level, `alt`, `loading="lazy"`, text present in the source) |
 | errors | `node $B/scripts/capture.js --profile <p> --url "http://localhost:<port><path>" --out $R/capture-<N>.json` |
 
 Use `--timeout 60000` on the first call to a page; the first compile takes about 30 seconds. Heights for widths: 1920x1080, 1440x900, 1100x800, 768x1024, 375x812.
@@ -140,6 +142,7 @@ On a scoped re-verify ("Version and scope" step 2) no mock row is carried: `reve
 version: 1
 
 - server: http://localhost:<port> from <app> (<reused | started | not started>)
+- prefetch: <`on` with the summary line of `python3 <checkout>/_core/skills/next-dev-loop-fast/scripts/prefetch_report.py --log <prefetchLog>` | `off` | `unknown`> (only when `up` printed `preload`)
 - lint: <result> (an ignored JSON or config file is a no-op, not a failure)
 - review: <verdict of 04b-review/review.json> at <reviewedTo>, <N> open findings (<K> with behaviourChange: true) | not run (older run)
 - sign-ins: <N> (add `(1 retry on <page>)` when a page was retried once after an aborted call, or `(1 retry on <page>, other data)` after a retry for other data; at most one retry per page and width)

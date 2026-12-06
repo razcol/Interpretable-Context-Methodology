@@ -1,0 +1,87 @@
+---
+name: next-dev-loop-fast
+description: "Make every local page load of a Next.js app that fetches CMS data over GraphQL fast during checking, without serving stale CMS data: pre-flight machine health and stale-process cleanup, then start or reuse the dev server with the fresh-only GraphQL plan prefetch, then the freshness rules. Use before a baseline or verify stage needs a dev server or screenshots (ora-next, smart-next, jaecoo-next, omoda-next and their worktrees), or when the machine is slow. Not for production builds or CMS schema questions."
+---
+
+# Next Dev Loop Fast
+
+Main job: every page load during checking is fast and fresh. Pre-flight first, then the dev server with the prefetch on, then the freshness rules below.
+
+## Status
+
+Phase 1 is built: pre-flight (`scripts/preflight.py`) and the GraphQL plan prefetch (`scripts/gql-prefetch.cjs`, summary in `scripts/prefetch_report.py`). Planned, not built: concurrent viewport and multi-selector capture in `browser-cdp`, and a lockfile-keyed `node_modules` template.
+
+Measured on ora (Next 16). Next 14 (jaecoo, omoda) and smart are untested: the preload passes every call through when it cannot see the page request. Per project: `references/project-matrix.md`.
+
+## 1. Pre-flight
+
+Once per run, before the first spawn or server start. Read only:
+
+```bash
+python3 <checkout>/_core/skills/next-dev-loop-fast/scripts/preflight.py check
+```
+
+It prints load, memory and swap warnings, `protected` groups, `candidates`, `staleClaims` and a `summary` line. Exit 4 means `run_claim.py list` failed: nothing is listed and nothing may be stopped.
+
+Add `--apply` only when the user asked to clean up, and only for the candidates it printed. Rules, scope and the PPID 1 caveat: `references/stale-process-rules.md`.
+
+## 2. Start or reuse the server
+
+- In ticket-execution: `dev_server.py up --preload` (the only start and stop tool; flags and state files in that workspace's `shared/tools.md`). It is opt-in per repo.
+- Anywhere else, in the environment of that one server process:
+
+```bash
+NODE_OPTIONS="--require <checkout>/_core/skills/next-dev-loop-fast/scripts/gql-prefetch.cjs" \
+NDLF_PREFETCH=on NDLF_PREFETCH_LOG=<absolute log path> NEXT_LIFECYCLE=dev ./node_modules/.bin/next dev -p <port>
+```
+
+- Never export `NODE_OPTIONS` in the agent's shell: it would load the preload into every `node` and `npx` call.
+- A reused server started without the preload keeps working. Say so in the record. Never restart a server another run owns.
+- Kill switches: `NDLF_PREFETCH=off` (installs nothing), or the request header `x-devloop-mode: off` (one page request, observe only).
+
+## 3. Warm and wait
+
+Load each URL once and wait for HTTP 200 before any screenshot. The first compile is slow, so give the first browser call `--timeout 60000`. The first load of a path after a server start learns its plan and is not faster.
+
+## 4. Capture
+
+Use `browser-cdp` (`../browser-cdp/SKILL.md`, "Which script to run"). One call per URL and viewport set today. All viewports and selectors of a URL from one render is planned.
+
+## 5. Freshness rules
+
+Detail and guarantees: `references/freshness-contract.md`.
+- No GraphQL response is reused across page requests. A prefetched response serves one call, in the page request that started it.
+- After a CMS edit, load the page again from scratch. An HMR refresh can serve a Server Components cache.
+- Every `curl` against a dev server sends `-H 'Cache-Control: no-cache'` (Next 14 serves `fetch-cache` entries otherwise).
+- The production build with the project's own script stays the final gate. The prefetch is a dev-only aid.
+
+## 6. Read the summary
+
+```bash
+python3 <checkout>/_core/skills/next-dev-loop-fast/scripts/prefetch_report.py --log <log> [--path /route] [--compare]
+```
+
+Report `rejected` and `unused` counts as found, never hide them. `--compare` checks that prefetched response digests equal the off-mode loads; exit 1 is reported, not retried away.
+
+## Related skills and tools (pointers, not copies)
+
+- `../browser-cdp/SKILL.md`: all browser scripts, ports and profiles.
+- `../wp-graphql/SKILL.md`: schema questions and its 15-minute schema cache. The prefetch caches no data and does not replace it.
+- `../subagent-orchestration/SKILL.md`: pre-flight once per run before spawning; verify units stay at least `mid`.
+- `workspaces/ticket-execution/tools/dev_server.py`: the start and stop tool.
+- `_core/data-root/run_claim.py`: the only source of liveness for ports and work trees.
+
+## Secrets
+
+The preload sees auth headers (JWT). It keeps them in memory for one page request, hashes them for matching, and never writes or logs them. Logs hold no header, cookie, query string, request body, response body or CMS host. Never read `.env` or `/proc/<pid>/environ`; name secrets by env var only.
+
+## Files and tests
+
+- `scripts/`: `preflight.py`, `gql-prefetch.cjs`, `prefetch_report.py`, and their tests. `fixtures/`: a local fixture CMS and page app (no real CMS is used in tests).
+- `references/`: `freshness-contract.md`, `stale-process-rules.md`, `project-matrix.md`.
+- Tests, from the checkout root:
+
+```bash
+node --test _core/skills/next-dev-loop-fast/scripts/gql-prefetch.test.cjs
+python3 -m unittest discover -s _core/skills/next-dev-loop-fast/scripts -p 'test_*.py'
+```

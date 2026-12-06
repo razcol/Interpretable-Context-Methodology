@@ -51,6 +51,8 @@ python3 <ws>/tools/dev_server.py up --app-root <app> --state $R/dev-server.json 
 
 Run it as a background shell command with no sandbox and full network, then wait for the JSON (up to 10 minutes on a fresh worktree). Use `port` from the JSON for every URL below. On exit 6 or 7, read `tail` and the log; do not edit code. An environment failure (AWS, database, VPN) is recorded, every row is "Not captured" with that reason, and the stage returns. Leave the server running when `up` succeeded.
 
+Add `--preload` when `repos.md` Notes has `<repo or KEY> dev prefetch: on` (`../../shared/repo-rows.md`). The JSON then has `preload` and `prefetchLog`. After the captures, when `preload` is `on`, run `python3 <checkout>/_core/skills/next-dev-loop-fast/scripts/prefetch_report.py --log <prefetchLog>` and keep its `summary` line for the record. Rules for the prefetch: `../../../../_core/skills/next-dev-loop-fast/SKILL.md` "Freshness rules".
+
 ## Capture
 
 The shot names match stage 05 (`row<N>__<W>x<H>.png`, `<N>` the checklist row number, `<W>x<H>` its width and height), so stage 05 can pair them. Heights for widths: 1920x1080, 1440x900, 1100x800, 768x1024, 375x812.
@@ -106,6 +108,7 @@ version: 1
 - app root: <path>/code
 - clean base: HEAD <hash> = <base ref> <hash>; `git status --short` empty
 - server: http://localhost:<port> from <app> (<started | reused>), left running
+- prefetch: <summary line of prefetch_report.py | off> (only when `up` was given `--preload`)
 - browser: profile <p>, CDP <CDP>, stopped
 - sign-ins: <N> (add `(1 retry on <page>)` when a page was retried once; 0 when no login)
 

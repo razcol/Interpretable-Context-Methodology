@@ -609,6 +609,163 @@ class UpStartTests(unittest.TestCase):
             self.assertEqual((code, data["attempts"]), (0, 0))
 
 
+class PreloadTests(unittest.TestCase):
+    """dev_server.py up --preload: opt-in, scoped to the npm child, recorded in the state file."""
+
+    def namespace(self, tmp, state, preload, port=3000):
+        Path(tmp, "package.json").write_text("{}")
+        Path(tmp, "node_modules").mkdir(exist_ok=True)
+        return argparse.Namespace(app_root=tmp, state=str(state), port=port, path="/", timeout=300, keep_schema=False,
+                                  preload=preload)
+
+    def fresh(self, tmp, preload, base_env=None):
+        """cmd_up for a fresh start; returns (exit code, json, Popen kwargs of the start, log text, state record)."""
+        state = Path(tmp, "run", "03b-baseline", "dev-server.json")
+        seen = {}
+
+        def popen(cmd, **kw):
+            seen.update(kw)
+            seen["cmd"] = cmd
+            return FakeProc([None])
+
+        buf = io.StringIO()
+        with mock.patch.object(dev_server, "split", return_value=([], [])), \
+                mock.patch.object(dev_server, "listening_ports", return_value=set()), \
+                mock.patch.object(dev_server, "port_free", return_value=True), \
+                mock.patch.object(dev_server, "porcelain", return_value=set()), \
+                mock.patch.object(dev_server, "schema_dirty", return_value=None), \
+                mock.patch.object(dev_server, "listener_pid", return_value=777), \
+                mock.patch.object(dev_server, "http_status", return_value=200), \
+                mock.patch.object(dev_server.subprocess, "Popen", side_effect=popen), \
+                mock.patch.dict(os.environ, base_env or {}, clear=False), \
+                contextlib.redirect_stdout(buf), self.assertRaises(SystemExit) as exc:
+            dev_server.cmd_up(self.namespace(tmp, state, preload))
+        log = Path(str(state.with_suffix(".log")))
+        record = json.loads(state.read_text()) if state.exists() else None
+        return exc.exception.code, json.loads(buf.getvalue()), seen, log.read_text() if log.exists() else "", record
+
+    def test_without_the_flag_env_output_and_state_are_as_before(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"NODE_OPTIONS": "--trace-warnings"}):
+            code, data, seen, log, record = self.fresh(tmp, False)
+            self.assertEqual(code, 0)
+            self.assertEqual(seen["env"], {**os.environ, "PORT": "3000"})
+            self.assertNotIn("NDLF_PREFETCH", seen["env"])
+            self.assertEqual(seen["env"]["NODE_OPTIONS"], "--trace-warnings")
+            self.assertNotIn("preload", data)
+            self.assertNotIn("prefetchLog", data)
+            self.assertNotIn("preload", record)
+            self.assertIn("$ PORT=3000 npm run dev\n", log)
+            self.assertNotIn("preload", log)
+
+    def test_start_dev_env_is_unchanged_without_extra_env(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            seen = {}
+            with mock.patch.object(dev_server.subprocess, "Popen", side_effect=lambda c, **kw: seen.update(kw)):
+                dev_server.start_dev(tmp, 3010, str(Path(tmp, "x.log")))
+            self.assertEqual(seen["env"], {**os.environ, "PORT": "3010"})
+
+    def test_with_the_flag_the_child_gets_the_preload_and_the_state_records_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, data, seen, log, record = self.fresh(tmp, True, {"NODE_OPTIONS": "--max-old-space-size=4096"})
+            script = str(dev_server.preload_script())
+            logfile = str(Path(tmp, "run", "03b-baseline", "gql-prefetch.jsonl"))
+            self.assertEqual(code, 0)
+            self.assertEqual(seen["env"]["NODE_OPTIONS"], f'--max-old-space-size=4096 --require "{script}"')
+            self.assertEqual((seen["env"]["NDLF_PREFETCH"], seen["env"]["NDLF_PREFETCH_LOG"]), ("on", logfile))
+            self.assertEqual(seen["env"]["PORT"], "3000")
+            self.assertEqual(seen["cmd"], ["npm", "run", "dev"])
+            self.assertEqual((data["preload"], data["prefetchLog"]), ("on", logfile))
+            self.assertEqual(record["preload"], {"script": script, "log": logfile})
+            self.assertIn("$ PORT=3000 npm run dev (preload on)", log)
+            self.assertTrue(script.endswith("_core/skills/next-dev-loop-fast/scripts/gql-prefetch.cjs"))
+            self.assertTrue(Path(script).is_file())
+
+    def test_the_current_process_environment_is_not_changed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            before = dict(os.environ)
+            self.fresh(tmp, True)
+            self.assertEqual(dict(os.environ), before)
+
+    def test_node_options_without_an_existing_value(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp, "pre.cjs")
+            script.write_text("")
+            env = dev_server.preload_env({}, Path(tmp, "a", "s.json"), script)
+            self.assertEqual(env["NODE_OPTIONS"], f'--require "{script}"')
+            self.assertEqual(env["NDLF_PREFETCH_LOG"], str(Path(tmp, "a", "gql-prefetch.jsonl")))
+
+    def test_missing_or_unquotable_script_is_exit_2_before_anything_starts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for bad in (Path(tmp, "missing.cjs"), Path(tmp, 'qu"ote.cjs')):
+                if "missing" not in bad.name:
+                    bad.write_text("")
+                with self.subTest(script=bad.name), mock.patch.object(dev_server, "preload_script", return_value=bad), \
+                        mock.patch.object(dev_server.subprocess, "Popen") as popen, \
+                        contextlib.redirect_stdout(io.StringIO()) as buf, self.assertRaises(SystemExit) as exc:
+                    dev_server.cmd_up(self.namespace(tmp, Path(tmp, "run", "s.json"), True))
+                self.assertEqual(exc.exception.code, 2)
+                self.assertIn("prefetch preload", json.loads(buf.getvalue())["error"])
+                popen.assert_not_called()
+                self.assertFalse(Path(tmp, "run", "s.json").exists())
+
+    def reuse(self, tmp, preload, siblings):
+        """cmd_up for a reused server (pid = this test process, group = this process group). siblings maps a stage
+        folder name to the record its dev-server.json holds. Returns (exit code, json, state record)."""
+        for stage, rec in siblings.items():
+            folder = Path(tmp, "run", stage)
+            folder.mkdir(parents=True, exist_ok=True)
+            Path(folder, "dev-server.json").write_text(json.dumps(rec))
+        state = Path(tmp, "run", "05-verify", "dev-server.json")
+        match = {"port": 3000, "pid": os.getpid(), "cwd": tmp, "cmd": "next-server"}
+        buf = io.StringIO()
+        with mock.patch.object(dev_server, "split", return_value=([match], [])), \
+                mock.patch.object(dev_server, "http_status", return_value=200), \
+                contextlib.redirect_stdout(buf), self.assertRaises(SystemExit) as exc:
+            dev_server.cmd_up(self.namespace(tmp, state, preload))
+        return exc.exception.code, json.loads(buf.getvalue()), json.loads(state.read_text())
+
+    def baseline(self, **extra):
+        return {"startedBy": "ticket-execution", "startedByUs": True, "pid": os.getpgid(0), "port": 3000, **extra}
+
+    def test_reuse_of_a_server_started_with_the_preload_says_on_and_names_its_log(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pre = {"script": "/s/gql-prefetch.cjs", "log": "/r/03b-baseline/gql-prefetch.jsonl"}
+            for flag in (True, False):  # the output follows the server, not the flag
+                with self.subTest(flag=flag):
+                    code, data, record = self.reuse(tmp, flag, {"03b-baseline": self.baseline(preload=pre)})
+                    self.assertEqual((code, data["reused"], data["preload"], data["prefetchLog"]),
+                                     (0, True, "on", pre["log"]))
+                    self.assertEqual(record["preload"], pre)
+                    self.assertFalse(record["startedByUs"])  # the baseline stage owns it, as before
+
+    def test_reuse_of_our_own_server_started_without_the_preload_says_off(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, data, record = self.reuse(tmp, True, {"03b-baseline": self.baseline()})
+            self.assertEqual((code, data["preload"]), (0, "off"))
+            self.assertNotIn("prefetchLog", data)
+            self.assertNotIn("preload", record)
+
+    def test_reuse_of_a_foreign_server_says_unknown(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, data, _ = self.reuse(tmp, True, {})
+            self.assertEqual((code, data["preload"]), (0, "unknown"))
+            other = self.baseline(pid=999999999, preload={"script": "x", "log": "y"})  # another group
+            code, data, _ = self.reuse(tmp, True, {"03b-baseline": other})
+            self.assertEqual(data["preload"], "unknown")
+
+    def test_reuse_without_the_flag_and_without_a_preload_prints_no_preload_keys(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, data, record = self.reuse(tmp, False, {"03b-baseline": self.baseline()})
+            self.assertEqual(code, 0)
+            self.assertNotIn("preload", data)
+            self.assertNotIn("prefetchLog", data)
+            self.assertNotIn("preload", record)
+
+    def test_the_parser_has_the_flag_and_defaults_it_off(self):
+        res = run(HERE / "dev_server.py", "up", "--help")
+        self.assertIn("--preload", res.stdout)
+
+
 class TailTests(unittest.TestCase):
     def tail_of(self, text):
         with tempfile.TemporaryDirectory() as tmp:

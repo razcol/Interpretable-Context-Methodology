@@ -26,3 +26,4 @@ One Jira ticket becomes reviewed, running work in its local repo, then a pushed 
 | Tools | `shared/tools.md` | `intake.py`, `dev_server.py`, `review_urls.py`, `write_record.py`, `evidence_html.py`, `extra_lint.py`, `version_snapshot.py`, `reverify_scope.py` commands and exit codes |
 | Jira | `../../_core/skills/jira-research/SKILL.md` | ACLI install, sign-in, REST fallback |
 | Browser | `../../_core/skills/browser-cdp/SKILL.md` | Screenshots, measure, interact, capture |
+| Dev loop | `../../_core/skills/next-dev-loop-fast/SKILL.md` | Pre-flight check, dev server with the prefetch, freshness rules |

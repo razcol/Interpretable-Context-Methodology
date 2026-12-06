@@ -3,7 +3,7 @@
 
 Usage:
   dev_server.py status --app-root <dir>
-  dev_server.py up --app-root <dir> --state <file> [--port N] [--path /route] [--timeout 300] [--keep-schema]
+  dev_server.py up --app-root <dir> --state <file> [--port N] [--path /route] [--timeout 300] [--keep-schema] [--preload]
   dev_server.py down --state <file>
   dev_server.py install --app-root <dir> --log <file>
 
@@ -21,6 +21,11 @@ up      reuses a matching server (and writes the state file for it), or installs
 down    stops a server only when the state file says `up` started it.
 install runs the same install as `up` (`npm ci` with package-lock.json, else `npm install`) only when
         node_modules is missing, and prints "installed": the command, or null when nothing ran.
+
+--preload  (opt-in) starts `npm run dev` with the GraphQL plan prefetch of the next-dev-loop-fast skill in the environment of
+        that one process group (NODE_OPTIONS, NDLF_PREFETCH, NDLF_PREFETCH_LOG=<state folder>/gql-prefetch.jsonl). The state
+        file records "preload"; the JSON gets "preload" ("on", or for a reused server "off" or "unknown") and "prefetchLog".
+        A reused server is never restarted. Without the flag nothing changes.
 
 When the first `npm run dev` exits at once and the log shows Next's first-start nudge (`next upgrade`, AGENTS.md) or
 AGENTS.md was just created, `up` waits 1.5s and starts it once more on the same port. The JSON of `up` carries
@@ -46,6 +51,7 @@ from pathlib import Path
 
 PORTS = range(3000, 3021)
 RETRY_DELAY = 1.5  # seconds before the one retry after a first-start nudge exit
+PRELOAD_REL = Path("_core", "skills", "next-dev-loop-fast", "scripts", "gql-prefetch.cjs")
 
 
 def out(code=0, **data):
@@ -161,11 +167,32 @@ def first_start_nudge(log, offset, agents_before, app_root):
     return bool(NEXT_NUDGE.search(text)) or (not agents_before and Path(app_root, "AGENTS.md").exists())
 
 
-def start_dev(app_root, port, log):
+def preload_script():
+    """The prefetch preload of this checkout, found from this file's location (no path is typed anywhere)."""
+    return Path(__file__).resolve().parents[3] / PRELOAD_REL
+
+
+def preload_env(base_env, state, script=None):
+    """The environment --preload adds for the `npm run dev` child. Raises ValueError when the script is missing
+    or its path would break the quoted --require option."""
+    script = str(script or preload_script())
+    if not os.path.isfile(script):
+        raise ValueError(f"prefetch preload not found: {script}")
+    if '"' in script or "\\" in script:
+        raise ValueError("prefetch preload path contains a quote or backslash")
+    existing = base_env.get("NODE_OPTIONS", "").strip()
+    return {"NODE_OPTIONS": f'{existing} --require "{script}"'.strip(), "NDLF_PREFETCH": "on",
+            "NDLF_PREFETCH_LOG": os.path.join(os.path.abspath(state.parent), "gql-prefetch.jsonl")}
+
+
+def start_dev(app_root, port, log, extra_env=None):
+    env = {**os.environ, "PORT": str(port)}
+    if extra_env:
+        env.update(extra_env)
     with open(log, "a") as fh:
-        fh.write(f"\n$ PORT={port} npm run dev\n")
+        fh.write(f"\n$ PORT={port} npm run dev{' (preload on)' if extra_env else ''}\n")
         fh.flush()
-        return subprocess.Popen(["npm", "run", "dev"], cwd=app_root, env={**os.environ, "PORT": str(port)},
+        return subprocess.Popen(["npm", "run", "dev"], cwd=app_root, env=env,
                                 stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                 start_new_session=True)
 
@@ -230,6 +257,36 @@ def reuse_record(state, match, app_root, log):
             "port": match["port"], "appRoot": app_root, "log": log, "reusedAt": time.strftime("%Y-%m-%dT%H:%M:%S")}
 
 
+def preload_of(state, match):
+    """(preload record, known) for a reused server. The record is the "preload" entry of this run's state files
+    (this file and the sibling stage folders) for the server in match's process group; known is True when one of
+    those files says this run started that server (so a missing preload means it was started without it)."""
+    preload, known = None, False
+    for file in [state, *sorted(state.parent.parent.glob("*/dev-server.json"))]:
+        try:
+            rec = json.loads(file.read_text())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(rec, dict) or rec.get("startedBy") != "ticket-execution" \
+                or not same_group(match["pid"], rec.get("pid")):
+            continue
+        if rec.get("startedByUs", True) is not False:
+            known = True
+        if isinstance(rec.get("preload"), dict) and preload is None:
+            preload = rec["preload"]
+    return preload, known
+
+
+def preload_fields(wanted, record, mode):
+    """The extra JSON keys of `up`: only when --preload was given or the record carries a preload."""
+    if not wanted and not record.get("preload"):
+        return {}
+    fields = {"preload": mode}
+    if record.get("preload"):
+        fields["prefetchLog"] = record["preload"].get("log")
+    return fields
+
+
 def keep_artifacts(state, paths):
     """Append devArtifacts to dev-artifacts.txt next to the state file (no duplicates); `down` keeps it."""
     listed = state.parent / "dev-artifacts.txt"
@@ -252,6 +309,13 @@ def cmd_up(args):
     if not re.match(r"^/(?!/)", args.path):
         out(2, error="--path must start with /")
     state = Path(args.state)
+    wanted = getattr(args, "preload", False)
+    extra_env = None
+    if wanted:
+        try:
+            extra_env = preload_env(os.environ, state)
+        except ValueError as err:
+            out(2, error=str(err))
     state.parent.mkdir(parents=True, exist_ok=True)
     log = str(state.with_suffix(".log"))
 
@@ -260,15 +324,20 @@ def cmd_up(args):
         match = sorted(matches, key=lambda m: m["port"])[0]
         port = match["port"]
         record = reuse_record(state, match, app_root, log)
+        found, known = preload_of(state, match)
+        if found:
+            record["preload"] = found
         state.write_text(json.dumps(record, indent=1))
+        mode = "on" if found else ("off" if known else "unknown")
+        extra = preload_fields(wanted, record, mode)
         ok, status = wait_reused(port, args.path, args.timeout)
         if not ok:
             out(7, error=f"reused server: no answer below 500 on {args.path} after {args.timeout}s", reused=True, attempts=0,
                 port=port, pid=record["pid"], listenerPid=record["listenerPid"], httpStatus=status,
-                state=str(state), log=record["log"])
+                state=str(state), log=record["log"], **extra)
         out(0, reused=True, attempts=0, port=port, pid=record["pid"], listenerPid=record["listenerPid"],
             url=f"http://localhost:{port}{args.path}", httpStatus=status, others=others,
-            startedByUs=record["startedByUs"], state=str(state))
+            startedByUs=record["startedByUs"], state=str(state), **extra)
 
     installed = None
     if not Path(app_root, "node_modules").is_dir():
@@ -300,9 +369,11 @@ def cmd_up(args):
             offset = os.path.getsize(log)
         except OSError:
             offset = 0
-        proc = start_dev(app_root, port, log)
+        proc = start_dev(app_root, port, log, extra_env)
         record = {"startedBy": "ticket-execution", "startedByUs": True, "pid": proc.pid, "port": port,
                   "appRoot": app_root, "log": log, "startedAt": time.strftime("%Y-%m-%dT%H:%M:%S")}
+        if extra_env:
+            record["preload"] = {"script": str(preload_script()), "log": extra_env["NDLF_PREFETCH_LOG"]}
         state.write_text(json.dumps(record, indent=1))
 
         retry = False
@@ -321,7 +392,8 @@ def cmd_up(args):
             time.sleep(3)
         else:
             out(7, error=f"no answer below 500 on {args.path} after {args.timeout}s", attempts=attempts, port=port,
-                pid=proc.pid, httpStatus=status, log=log, tail=tail(log), state=str(state))
+                pid=proc.pid, httpStatus=status, log=log, tail=tail(log), state=str(state),
+                **preload_fields(wanted, record, "on"))
         if not retry:
             break
         with open(log, "a") as fh:
@@ -345,7 +417,7 @@ def cmd_up(args):
 
     out(0, reused=False, attempts=attempts, port=port, pid=proc.pid, listenerPid=record["listenerPid"], url=f"http://localhost:{port}{args.path}", httpStatus=status,
         log=log, state=str(state), installed=installed, schema=schema, devArtifacts=dev_artifacts,
-        others=others, startedByUs=True)
+        others=others, startedByUs=True, **preload_fields(wanted, record, "on"))
 
 
 def cmd_install(args):
@@ -395,6 +467,8 @@ def main():
     u.add_argument("--path", default="/")
     u.add_argument("--timeout", type=int, default=300)
     u.add_argument("--keep-schema", action="store_true")
+    u.add_argument("--preload", action="store_true",
+                   help="start with the GraphQL plan prefetch of the next-dev-loop-fast skill (opt-in)")
     d = sub.add_parser("down")
     d.add_argument("--state", required=True)
     i = sub.add_parser("install")

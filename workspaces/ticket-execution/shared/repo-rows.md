@@ -37,6 +37,7 @@ Patterns fill in `<id>` (the ticket number), `<kebab>`, `<Sentence>` (from plan 
 - PR target and PR link: when the run's `<base>` equals the row's Base, the PR target and PR link stay the row's (replacing `<branch>` with the branch name, URL-encoded, except that `/` stays as `/`). When the run's `<base>` is another branch, the PR target is the run's `<base>`, and the link's `dest=` value or compare base is replaced with that branch; a link containing neither form has no URL and stage 07 reports the pushed branch and the run's `<base>` instead. A row whose PR link is `none` has no link: stage 07 reports the pushed branch and its PR target instead.
 - A line under "Notes" for the run's key or repo applies to every stage whose Inputs load "Notes".
 - A Notes line `<repo> re-verify scope: global <globs>; dynamic <globs>` lets stage 05 carry rows whose files did not change (`tools/reverify_scope.py`); no such line means every row re-runs.
+- A Notes line `<repo or KEY> dev prefetch: on` makes stages 03b, 05 and 06 start the dev server with `dev_server.py up --preload` (`../../../_core/skills/next-dev-loop-fast/SKILL.md`); no such line means no `--preload`.
 
 ## Base forms
 
