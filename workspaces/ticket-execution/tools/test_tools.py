@@ -18,8 +18,12 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+SKILL_SCRIPTS = HERE.parents[2] / "_core" / "skills" / "next-dev-loop-fast" / "scripts"
+sys.path.insert(0, str(SKILL_SCRIPTS))
+
 import dev_server  # noqa: E402
 import intake  # noqa: E402
+import test_nm_template as nmt  # noqa: E402  (its fake npm and node, and its lockfile fixture)
 
 
 def run(*args, cwd=None):
@@ -443,6 +447,114 @@ class DevServerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             res, data, calls = self.install(tmp, package=False)
             self.assertEqual((res.returncode, data["ok"], calls), (2, False, []))
+
+
+class NmTemplateTests(unittest.TestCase):
+    """dev_server.py install --nm-template against the real nm_template.py, with the fake npm and node of its tests."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(os.path.realpath(self._tmp.name))
+        self.addCleanup(self._tmp.cleanup)
+        self.bin, self.cache, self.calls = self.tmp / "bin", self.tmp / "cache", self.tmp / "calls.txt"
+        self.bin.mkdir()
+        for name, text in (("npm", nmt.FAKE_NPM), ("node", nmt.FAKE_NODE)):
+            (self.bin / name).write_text(text)
+            (self.bin / name).chmod(0o755)
+        self.env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}",
+                    "FAKE_LOG": str(self.calls), "NDLF_NM_CACHE": str(self.cache)}
+
+    def app(self, name, lock=None):
+        root = self.tmp / name
+        root.mkdir()
+        (root / "package-lock.json").write_text(json.dumps(lock or nmt.LOCK))
+        (root / "package.json").write_text(json.dumps(nmt.PACKAGE))
+        return root
+
+    def build(self):
+        res = subprocess.run([sys.executable, str(SKILL_SCRIPTS / "nm_template.py"), "build", "--app-root",
+                              str(self.app("src")), "--cache-root", str(self.cache)], capture_output=True, text=True, env=self.env)
+        self.assertEqual(res.returncode, 0, res.stdout)
+        self.calls.unlink()
+
+    def install(self, app, *flags):
+        res = subprocess.run([sys.executable, str(HERE / "dev_server.py"), "install", "--app-root", str(app),
+                              "--log", str(self.tmp / "run" / "install.log"), *flags],
+                             capture_output=True, text=True, env=self.env)
+        return res, json.loads(res.stdout), (self.calls.read_text().splitlines() if self.calls.exists() else [])
+
+    def test_matching_template_is_copied_without_npm_ci(self):
+        self.build()
+        wt = self.app("wt")
+        res, data, calls = self.install(wt, "--nm-template")
+        self.assertEqual((res.returncode, data["ok"]), (0, True), res.stdout)
+        self.assertTrue(data["installed"].startswith("nm_template copy "))
+        self.assertEqual(data["nmTemplate"]["result"], "copied")
+        self.assertFalse(any(c.startswith("ci") for c in calls), calls)
+        self.assertTrue((wt / "node_modules" / ".package-lock.json").is_file())
+
+    def test_mismatched_template_falls_back_to_npm_ci(self):
+        self.build()
+        wt = self.app("wt")
+        hidden = self.cache / nmt.hashlib.sha256((wt / "package-lock.json").read_bytes()).hexdigest() / "node_modules" / ".package-lock.json"
+        d = json.loads(hidden.read_text())
+        d["packages"]["node_modules/left"]["version"] = "0.0.1"
+        hidden.write_text(json.dumps(d))
+        res, data, calls = self.install(wt, "--nm-template")
+        self.assertEqual((res.returncode, data["installed"]), (0, "npm ci"))
+        self.assertEqual([c.split("|")[0] for c in calls], ["ci"])
+        self.assertEqual(data["nmTemplate"]["result"], "fallback")
+        self.assertIn("mismatch", data["nmTemplate"]["reason"])
+        self.assertIn("node_modules template not used", (self.tmp / "run" / "install.log").read_text())
+
+    def test_no_template_falls_back_to_npm_ci(self):
+        res, data, calls = self.install(self.app("wt"), "--nm-template")
+        self.assertEqual((res.returncode, data["installed"], data["nmTemplate"]["result"]), (0, "npm ci", "fallback"))
+        self.assertEqual([c.split("|")[0] for c in calls], ["ci"])
+        self.assertTrue(data["nmTemplate"]["reason"].startswith("miss"))
+
+    def test_without_the_flag_nothing_changes(self):
+        self.build()
+        res, data, calls = self.install(self.app("wt"))
+        self.assertEqual((res.returncode, data["installed"]), (0, "npm ci"))
+        self.assertNotIn("nmTemplate", data)
+        self.assertEqual([c.split("|")[0] for c in calls], ["ci"])
+
+    def test_node_modules_present_calls_nothing(self):
+        wt = self.app("wt")
+        (wt / "node_modules").mkdir()
+        res, data, calls = self.install(wt, "--nm-template")
+        self.assertEqual((data["installed"], data["nmTemplate"], calls), (None, {"result": "not needed"}, []))
+
+    def test_missing_script_falls_back_to_install(self):
+        wt = self.app("wt")
+        log = str(self.tmp / "install.log")
+        with mock.patch.object(dev_server, "NM_TEMPLATE_REL", Path("no", "such", "nm_template.py")), \
+                mock.patch.object(dev_server, "install", return_value=(["npm", "ci"], 0)) as inst:
+            cmd, code, info = dev_server.install_or_template(str(wt), log, True)
+        self.assertEqual((cmd, code, info["result"]), (["npm", "ci"], 0, "fallback"))
+        self.assertIn("not found", info["reason"])
+        inst.assert_called_once()
+
+    def test_without_the_flag_install_or_template_is_install(self):
+        with mock.patch.object(dev_server, "install", return_value=(["npm", "ci"], 0)), \
+                mock.patch.object(dev_server, "template_copy") as tpl:
+            self.assertEqual(dev_server.install_or_template("/x", "/y", False), (["npm", "ci"], 0, None))
+        tpl.assert_not_called()
+
+    def test_up_passes_the_flag_on(self):
+        wt = self.app("wt")
+        args = argparse.Namespace(app_root=str(wt), state=str(self.tmp / "run" / "s.json"), port=3000, path="/",
+                                  timeout=300, keep_schema=False, nm_template=True)
+        buf = io.StringIO()
+        with mock.patch.object(dev_server, "split", return_value=([], [])), \
+                mock.patch.object(dev_server, "install_or_template",
+                                  return_value=(["nm_template", "copy", "abc"], 5, {"result": "copied"})) as inst, \
+                contextlib.redirect_stdout(buf), self.assertRaises(SystemExit) as exc:
+            dev_server.cmd_up(args)
+        self.assertEqual(exc.exception.code, 5)
+        self.assertEqual(inst.call_args.args[2], True)
+        self.assertEqual(json.loads(buf.getvalue())["nmTemplate"], {"result": "copied"})
 
 
 class PortFreeTests(unittest.TestCase):

@@ -89,9 +89,9 @@ C list    --ws ticket-execution                                                 
 
 ```bash
 python3 <ws>/tools/dev_server.py status --app-root <app root>
-python3 <ws>/tools/dev_server.py up --app-root <app root> --state <runs>/<RUN>/05-verify/dev-server.json --port <run's dev port> --path <first review path> [--preload]
+python3 <ws>/tools/dev_server.py up --app-root <app root> --state <runs>/<RUN>/05-verify/dev-server.json --port <run's dev port> --path <first review path> [--preload] [--nm-template]
 python3 <ws>/tools/dev_server.py down --state <runs>/<RUN>/05-verify/dev-server.json
-python3 <ws>/tools/dev_server.py install --app-root <app root> --log <runs>/<RUN>/04-implement/install.log
+python3 <ws>/tools/dev_server.py install --app-root <app root> --log <runs>/<RUN>/04-implement/install.log [--nm-template]
 ```
 
 - `status` and `up` must run unsandboxed (`required_permissions: all`). A sandboxed `status` reports "not answering" falsely. Never restart on that result. Confirm with an unsandboxed `status` before `up`.
@@ -105,6 +105,7 @@ python3 <ws>/tools/dev_server.py install --app-root <app root> --log <runs>/<RUN
 - Exit 0 means the starter returned. `httpStatus` in that JSON is the startup request. A later notice that this command finished is the starter ending. It does not mean the server stopped, and it does not mean a new browser still gets the review screen. Check with `status`, then request the review path again.
 - `down` stops only a server `up` started for this key (`startedByUs` true).
 - `--preload` (opt-in) starts the server with the GraphQL plan prefetch of `../../../_core/skills/next-dev-loop-fast/SKILL.md` in the environment of that server's process group only, and nowhere else. Pass it when `repos.md` Notes has `<repo or KEY> dev prefetch: on` (`repo-rows.md` "Rules"); a restart in stage 06 repeats it when the state file has a `preload` entry. The JSON then has `preload` and `prefetchLog`, the file `<state folder>/gql-prefetch.jsonl`. `preload` is `on` after a fresh start; for a reused server it is `on`, `off` (this run started it without the flag) or `unknown` (another server's). A reused server is never restarted for the flag. Exit 2 when the preload script is missing. What the prefetch guarantees is in that skill's `references/freshness-contract.md`.
+- `--nm-template` (opt-in, `up` and `install`) tries a copy of the lockfile-keyed `node_modules` template (`../../../_core/skills/next-dev-loop-fast/references/nm-template.md`) before `npm ci`, only when `node_modules` is missing. Pass it when `repos.md` Notes has `<repo or KEY> nm template: on` (`repo-rows.md` "Rules"). A copy is used only when the template's hidden lockfile matches `package-lock.json`; any other outcome is logged and runs `npm ci` as without the flag. `installed` is then `nm_template copy <sha12>`, and the JSON has `nmTemplate` (`result` `copied`, `fallback` with a `reason`, or `not needed`). Without the flag the JSON has no `nmTemplate`. Templates are built by hand, once per lockfile, with `nm_template.py build` of that skill.
 - `curl` against the dev server always sends `-H 'Cache-Control: no-cache'`.
 - Pre-flight and the log summary come from that skill too: `python3 <checkout>/_core/skills/next-dev-loop-fast/scripts/preflight.py check` and `python3 <checkout>/_core/skills/next-dev-loop-fast/scripts/prefetch_report.py --log <prefetchLog>`. `check` without `--apply` and the report only read; `cleanup apply` runs `check --apply`, which stops processes.
 - `install` (stage 04, before Format) runs the same install as `up` only when `<app root>/node_modules` is missing and prints `installed`: the command, or `null` when nothing ran. Exit 2 without `package.json`, 5 when the install fails (with `log` and `tail`).

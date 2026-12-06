@@ -9,7 +9,7 @@ Main job: every page load during checking is fast and fresh. Pre-flight first, t
 
 ## Status
 
-Phase 1 is built: pre-flight (`scripts/preflight.py`) and the GraphQL plan prefetch (`scripts/gql-prefetch.cjs`, summary in `scripts/prefetch_report.py`). Planned, not built: concurrent viewport and multi-selector capture in `browser-cdp`, and a lockfile-keyed `node_modules` template.
+Built: pre-flight (`scripts/preflight.py`), the GraphQL plan prefetch (`scripts/gql-prefetch.cjs`, summary in `scripts/prefetch_report.py`) and the lockfile-keyed `node_modules` template (`scripts/nm_template.py`). Planned, not built: concurrent viewport and multi-selector capture in `browser-cdp`.
 
 Measured on ora (Next 16). Next 14 (jaecoo, omoda) and smart are untested: the preload passes every call through when it cannot see the page request. Per project: `references/project-matrix.md`.
 
@@ -38,6 +38,15 @@ NDLF_PREFETCH=on NDLF_PREFETCH_LOG=<absolute log path> NEXT_LIFECYCLE=dev ./node
 - Never export `NODE_OPTIONS` in the agent's shell: it would load the preload into every `node` and `npx` call.
 - A reused server started without the preload keeps working. Say so in the record. Never restart a server another run owns.
 - Kill switches: `NDLF_PREFETCH=off` (installs nothing), or the request header `x-devloop-mode: off` (one page request, observe only).
+
+## 2b. Fresh worktree: node_modules template
+
+A worktree without `node_modules` copies a verified template instead of running `npm ci` (about 3 minutes saved on ora). Opt-in, never automatic:
+
+- Once per new lockfile, by hand: `python3 <checkout>/_core/skills/next-dev-loop-fast/scripts/nm_template.py build --app-root <dir>`. It needs the registry token env var and about 1.4 GB (ora).
+- In ticket-execution: `dev_server.py install|up --nm-template`. Elsewhere: `nm_template.py copy --app-root <dir>` before `npm run dev`.
+- A copy is used only when the template's lockfile matches. Otherwise `npm ci` runs as before. Say which one ran in the record.
+- Cache size and cleanup (`list`, `prune`), the match rules and the `.prisma` note: `references/nm-template.md`.
 
 ## 3. Warm and wait
 
@@ -77,8 +86,8 @@ The preload sees auth headers (JWT). It keeps them in memory for one page reques
 
 ## Files and tests
 
-- `scripts/`: `preflight.py`, `gql-prefetch.cjs`, `prefetch_report.py`, and their tests. `fixtures/`: a local fixture CMS and page app (no real CMS is used in tests).
-- `references/`: `freshness-contract.md`, `stale-process-rules.md`, `project-matrix.md`.
+- `scripts/`: `preflight.py`, `gql-prefetch.cjs`, `prefetch_report.py`, `nm_template.py`, and their tests. `fixtures/`: a local fixture CMS and page app (no real CMS is used in tests).
+- `references/`: `freshness-contract.md`, `stale-process-rules.md`, `project-matrix.md`, `nm-template.md`.
 - Tests, from the checkout root:
 
 ```bash

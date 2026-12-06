@@ -50,7 +50,7 @@ python3 <ws>/tools/dev_server.py up --app-root <app> --state $R/dev-server.json 
 
 `up` reuses the dev server `03b-baseline` started when it still runs on the same `<app>`; the JSON `port` is then that server's port.
 
-Add `--preload` when `repos.md` Notes has `<repo or KEY> dev prefetch: on` (`../../shared/repo-rows.md`). A reused server keeps the flag it was started with: the JSON `preload` says `on`, `off` or `unknown`, the report says which, and the server is never restarted for it. Rules for the prefetch: `../../../../_core/skills/next-dev-loop-fast/SKILL.md` "Freshness rules".
+Add `--nm-template` when Notes has `<repo or KEY> nm template: on` (`../../shared/repo-rows.md`). Add `--preload` when `repos.md` Notes has `<repo or KEY> dev prefetch: on` (`../../shared/repo-rows.md`). A reused server keeps the flag it was started with: the JSON `preload` says `on`, `off` or `unknown`, the report says which, and the server is never restarted for it. Rules for the prefetch: `../../../../_core/skills/next-dev-loop-fast/SKILL.md` "Freshness rules".
 
 Run it as a background shell command with no sandbox and full network, then wait for the JSON (up to 10 minutes on a fresh worktree). Use `port` from the JSON for every URL below (it differs from `<DEV>` when `up` reused this app root's server). On exit 6 or 7, read `tail` and the log, fix what the change broke, and run `up` again. An environment failure (AWS, database, VPN) is not the change: record it, mark the rows NOT VERIFIED, and return. Stage 06 reports it.
 

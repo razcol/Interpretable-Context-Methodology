@@ -3,9 +3,9 @@
 
 Usage:
   dev_server.py status --app-root <dir>
-  dev_server.py up --app-root <dir> --state <file> [--port N] [--path /route] [--timeout 300] [--keep-schema] [--preload]
+  dev_server.py up --app-root <dir> --state <file> [--port N] [--path /route] [--timeout 300] [--keep-schema] [--preload] [--nm-template]
   dev_server.py down --state <file>
-  dev_server.py install --app-root <dir> --log <file>
+  dev_server.py install --app-root <dir> --log <file> [--nm-template]
 
 status  lists listening ports. "matches" are servers whose working directory is the
         app root, "others" are servers from other folders.
@@ -27,6 +27,13 @@ install runs the same install as `up` (`npm ci` with package-lock.json, else `np
         file records "preload"; the JSON gets "preload" ("on", or for a reused server "off" or "unknown") and "prefetchLog".
         A reused server is never restarted. Without the flag nothing changes.
 
+--nm-template  (opt-in, `up` and `install`) when node_modules is missing, first runs `nm_template.py copy` of the
+        next-dev-loop-fast skill: a copy of the node_modules template for this package-lock.json, used only when the template's
+        hidden lockfile matches. On any other outcome (no template, mismatch, other node or npm, script missing, error,
+        timeout) it logs the reason and runs `npm ci` as before. "installed" is then `nm_template copy <sha12>`, and the JSON
+        gets "nmTemplate" ({"result": "copied" | "fallback" | "not needed", "sha", "seconds" or "reason"}). Without the flag
+        nothing changes and the JSON has no "nmTemplate". Building a template is a separate by-hand command (see the skill).
+
 When the first `npm run dev` exits at once and the log shows Next's first-start nudge (`next upgrade`, AGENTS.md) or
 AGENTS.md was just created, `up` waits 1.5s and starts it once more on the same port. The JSON of `up` carries
 "attempts" (starts made; 0 for a reused server). `tail` lines that read like upgrade instructions are suppressed.
@@ -40,6 +47,7 @@ import errno
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -52,6 +60,8 @@ from pathlib import Path
 PORTS = range(3000, 3021)
 RETRY_DELAY = 1.5  # seconds before the one retry after a first-start nudge exit
 PRELOAD_REL = Path("_core", "skills", "next-dev-loop-fast", "scripts", "gql-prefetch.cjs")
+NM_TEMPLATE_REL = Path("_core", "skills", "next-dev-loop-fast", "scripts", "nm_template.py")
+NM_TEMPLATE_TIMEOUT = 900  # seconds for one `nm_template.py copy`
 
 
 def out(code=0, **data):
@@ -221,6 +231,60 @@ def install(app_root, log):
     return cmd, res.returncode
 
 
+def nm_template_script():
+    """The template script of this checkout, found from this file's location (no path is typed anywhere)."""
+    return Path(__file__).resolve().parents[3] / NM_TEMPLATE_REL
+
+
+def note(log, text):
+    with open(log, "a") as fh:
+        fh.write(text + "\n")
+
+
+def template_copy(app_root, log):
+    """Run `nm_template.py copy`. Returns ({"result": "copied", "sha", "seconds"}, None) or (None, reason)."""
+    script = nm_template_script()
+    if not script.is_file():
+        return None, f"nm_template.py not found: {script}"
+    note(log, "\n$ nm_template.py copy")
+    proc = subprocess.Popen([sys.executable, str(script), "copy", "--app-root", app_root, "--log", log],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True)
+    try:
+        stdout, _ = proc.communicate(timeout=NM_TEMPLATE_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.communicate()
+        for left in Path(app_root).glob(".node_modules.nmtpl-*"):
+            shutil.rmtree(left, ignore_errors=True)
+        return None, f"nm_template.py copy timed out after {NM_TEMPLATE_TIMEOUT}s"
+    try:
+        data = json.loads(stdout)
+    except ValueError:
+        return None, f"nm_template.py copy exited {proc.returncode} without JSON"
+    if proc.returncode == 0 and data.get("result") == "copied" and Path(app_root, "node_modules").is_dir():
+        return {"result": "copied", "sha": data.get("sha"), "seconds": data.get("seconds")}, None
+    return None, str(data.get("reason") or data.get("error") or f"nm_template.py copy exited {proc.returncode}")[:300]
+
+
+def install_or_template(app_root, log, use_template):
+    """(cmd, exit code, nmTemplate info) of the install. Without use_template this is install() unchanged
+    (info None). With it, a verified template copy replaces `npm ci`; any other outcome falls back to install()."""
+    if not use_template:
+        cmd, code = install(app_root, log)
+        return cmd, code, None
+    done, reason = template_copy(app_root, log)
+    if done:
+        return ["nm_template", "copy", str(done["sha"])[:12]], 0, done
+    note(log, f"# node_modules template not used: {reason}")
+    cmd, code = install(app_root, log)
+    return cmd, code, {"result": "fallback", "reason": reason}
+
+
+def nm_fields(use_template, info):
+    """The extra JSON key of `up` and `install`: only when --nm-template was given."""
+    return {"nmTemplate": info or {"result": "not needed"}} if use_template else {}
+
+
 def listener_pid(app_root, port):
     return next((m["pid"] for m in split(app_root)[0] if m["port"] == port), None)
 
@@ -340,11 +404,13 @@ def cmd_up(args):
             startedByUs=record["startedByUs"], state=str(state), **extra)
 
     installed = None
+    nm_info = None
+    use_template = getattr(args, "nm_template", False)
     if not Path(app_root, "node_modules").is_dir():
-        cmd, code = install(app_root, log)
+        cmd, code, nm_info = install_or_template(app_root, log, use_template)
         installed = " ".join(cmd)
         if code != 0:
-            out(5, error=f"{installed} failed", log=log, tail=tail(log))
+            out(5, error=f"{installed} failed", log=log, tail=tail(log), **nm_fields(use_template, nm_info))
 
     taken = listening_ports()
     if args.port:
@@ -417,22 +483,23 @@ def cmd_up(args):
 
     out(0, reused=False, attempts=attempts, port=port, pid=proc.pid, listenerPid=record["listenerPid"], url=f"http://localhost:{port}{args.path}", httpStatus=status,
         log=log, state=str(state), installed=installed, schema=schema, devArtifacts=dev_artifacts,
-        others=others, startedByUs=True, **preload_fields(wanted, record, "on"))
+        others=others, startedByUs=True, **preload_fields(wanted, record, "on"), **nm_fields(use_template, nm_info))
 
 
 def cmd_install(args):
     app_root = os.path.realpath(args.app_root)
     if not Path(app_root, "package.json").exists():
         out(2, error=f"no package.json in {app_root}")
+    use_template = getattr(args, "nm_template", False)
     if Path(app_root, "node_modules").is_dir():
-        out(0, installed=None)
+        out(0, installed=None, **nm_fields(use_template, None))
     log = Path(args.log)
     log.parent.mkdir(parents=True, exist_ok=True)
-    cmd, code = install(app_root, str(log))
+    cmd, code, nm_info = install_or_template(app_root, str(log), use_template)
     installed = " ".join(cmd)
     if code != 0:
-        out(5, error=f"{installed} failed", log=str(log), tail=tail(log))
-    out(0, installed=installed, log=str(log))
+        out(5, error=f"{installed} failed", log=str(log), tail=tail(log), **nm_fields(use_template, nm_info))
+    out(0, installed=installed, log=str(log), **nm_fields(use_template, nm_info))
 
 
 def cmd_down(args):
@@ -469,11 +536,15 @@ def main():
     u.add_argument("--keep-schema", action="store_true")
     u.add_argument("--preload", action="store_true",
                    help="start with the GraphQL plan prefetch of the next-dev-loop-fast skill (opt-in)")
+    u.add_argument("--nm-template", action="store_true",
+                   help="copy the node_modules template for package-lock.json instead of npm ci when it matches (opt-in)")
     d = sub.add_parser("down")
     d.add_argument("--state", required=True)
     i = sub.add_parser("install")
     i.add_argument("--app-root", required=True)
     i.add_argument("--log", required=True, help="install log, for example <run>/04-implement/install.log")
+    i.add_argument("--nm-template", action="store_true",
+                   help="copy the node_modules template for package-lock.json instead of npm ci when it matches (opt-in)")
     args = ap.parse_args()
     {"status": cmd_status, "up": cmd_up, "down": cmd_down, "install": cmd_install}[args.command](args)
 

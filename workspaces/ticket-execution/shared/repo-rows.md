@@ -38,6 +38,7 @@ Patterns fill in `<id>` (the ticket number), `<kebab>`, `<Sentence>` (from plan 
 - A line under "Notes" for the run's key or repo applies to every stage whose Inputs load "Notes".
 - A Notes line `<repo> re-verify scope: global <globs>; dynamic <globs>` lets stage 05 carry rows whose files did not change (`tools/reverify_scope.py`); no such line means every row re-runs.
 - A Notes line `<repo or KEY> dev prefetch: on` makes stages 03b, 05 and 06 start the dev server with `dev_server.py up --preload` (`../../../_core/skills/next-dev-loop-fast/SKILL.md`); no such line means no `--preload`.
+- A Notes line `<repo or KEY> nm template: on` makes stages 03b, 04 and 05 pass `--nm-template` to `dev_server.py up` and `install` (`../../../_core/skills/next-dev-loop-fast/references/nm-template.md`); no such line means no flag.
 
 ## Base forms
 

@@ -49,8 +49,10 @@ A worktree outside the root (a sibling folder such as `<root>-<KEY>`) needs no e
 A fresh worktree has no `node_modules` and no `.env`. When the repo's Format (`repos.md` "Format") is not `none` and `code/node_modules` is missing, run `dev_server.py install` before Lint (`../../../shared/tools.md` "dev_server.py"). Otherwise stage 05 installs through `dev_server.py up`. `.env` stays with stage 05. Only a repo whose Format is not `none` installs here, so a failed install never blocks a repo that has no Format step. A failed install fails this stage ("Format").
 
 ```bash
-python3 <ws>/tools/dev_server.py install --app-root <work tree>/code --log <runs>/<RUN>/04-implement/install.log
+python3 <ws>/tools/dev_server.py install --app-root <work tree>/code --log <runs>/<RUN>/04-implement/install.log [--nm-template]
 ```
+
+Add `--nm-template` when `repos.md` Notes has `<repo or KEY> nm template: on` (`../../../shared/repo-rows.md`). It copies a verified `node_modules` when one exists for the lockfile and runs `npm ci` otherwise.
 
 ## Lint
 

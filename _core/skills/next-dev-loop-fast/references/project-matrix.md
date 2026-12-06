@@ -26,6 +26,10 @@ Next versions are from each project's `package.json` (`"next"`, read 2026-12-06)
 
 "Served" and "not served" for `fetch-cache` follow the Next major (REPORT section B), not a measurement of each project.
 
+## node_modules template
+
+Same mechanism for every project with a `package-lock.json` (`references/nm-template.md`). ora: trialed (`nm_template.py build`, then `dev_server.py install --nm-template`, then the dev server reached Ready). Every other project: untested, same mechanism, and `copy` falls back to `npm ci` whenever its check fails. A project with no `package-lock.json` is never copied (`build` and `copy` exit 2).
+
 ## What each column means for the loop
 
 - **Next 16 (Turbopack).** Compile is small once warm. The wait is the CMS: one GraphQL round trip is seconds even for a trivial query, and a page makes about a dozen in a few dependent waves. That is what the prefetch shortens.
