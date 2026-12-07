@@ -366,6 +366,8 @@ export function readyOf(args) {
  * Run fn(item, index) for each viewport with at most `limit` in flight. Tasks start in input order.
  * Items with the same viewport run one after the other inside one worker (a repeated viewport still overwrites its file in order).
  * Returns [{value} | {error} | undefined] by index. With stopOnError no new task starts after a failure; running ones finish.
+ * With a repeated viewport that is not next to its twin (A,B,C,A), a failure in the second A can stop C before it starts, so the
+ * reported error can differ from a one-by-one run when C would also fail.
  */
 export async function eachViewport(items, limit, fn, { stopOnError = false } = {}) {
   const groups = new Map();
@@ -404,4 +406,13 @@ export function unwrapAll(results) {
 
 export const COMMON_STRINGS = ['profile', 'timeout'];
 export const profileOf = (args) => args.profile || 'default';
-export const timeoutOf = (args) => (args.timeout ? Number(args.timeout) : 30000);
+export const DEFAULT_TIMEOUT = 30000;
+/** Default when several loads run at once and the caller names no --timeout: each load is slower than a lone one. */
+export const CONCURRENT_TIMEOUT = 60000;
+/** --timeout MS if given, else 30000, or 60000 when `concurrent` (see runsConcurrently). */
+export const timeoutOf = (args, concurrent = false) => (args.timeout ? Number(args.timeout) : concurrent ? CONCURRENT_TIMEOUT : DEFAULT_TIMEOUT);
+
+/** True when more than one viewport page is open at once: a cap above 1 and at least two different viewports. */
+export function runsConcurrently(viewports, limit) {
+  return limit > 1 && new Set(viewports.map((vp) => `${vp.width}x${vp.height}`)).size > 1;
+}

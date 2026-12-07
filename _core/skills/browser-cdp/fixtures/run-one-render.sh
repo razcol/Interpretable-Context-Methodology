@@ -145,6 +145,32 @@ expect s4-bad-annotation 1 "${S[@]}" --shots '[{"name":"a","annotations":[{"type
 expect s4-measure-has-no-shots 1 node scripts/measure.js --url "$U/render" --out-dir "$OUT/s4" --shots '[{"name":"a"}]'
 [ ! -e "$OUT/s4/../x__1280x800.png" ] && pass "s4-nothing-written-outside-out-dir" || bad "s4-nothing-written-outside-out-dir"
 
+echo "== default timeout: 60000 ms when several viewport pages run at once, else 30000 ms (a page that answers after 31.5 s; about 100 s)"
+SLOW="$U/render?delay=31500"
+# Chrome allows 6 connections per host for all tabs together, so a call that holds 3 requests open is run with at most one
+# lone-viewport call beside it (3 + 1 + 1 connections), else the later requests would queue behind the 31.5 s ones.
+BG_PIDS=()
+bg() { local name="$1"; shift; ( "$@" > "$OUT/$name.json" 2>&1; echo $? > "$OUT/$name.exit" ) & BG_PIDS+=($!); }
+bgwait() { wait "${BG_PIDS[@]}"; BG_PIDS=(); } # not a bare wait: that would also wait for the fixture server
+bg t1-screenshot node scripts/screenshot.js --url "$SLOW" --viewports $VP3 --name t1 --out-dir "$OUT/t1"
+bg t2-lone-viewport node scripts/screenshot.js --url "$SLOW" --viewports 375x812 --name t2 --out-dir "$OUT/t2"
+bg t2-same-width-twice node scripts/screenshot.js --url "$SLOW" --viewports 375x812,375x812 --name t2b --out-dir "$OUT/t2"
+bgwait
+bg t1-measure node scripts/measure.js --url "$SLOW" --viewports 1920x1080,1440x900,1100x800 --name t1 --out-dir "$OUT/t1"
+bg t2-concurrency-1 node scripts/screenshot.js --url "$SLOW" --viewports $VP3 --concurrency 1 --name t2c --out-dir "$OUT/t2"
+bgwait
+bg t1-shots node scripts/screenshot.js --url "$SLOW" --viewports $VP3 --out-dir "$OUT/t1" --shots '[{"name":"t1s"}]'
+bg t3-explicit-timeout node scripts/screenshot.js --url "$U/render?delay=5000" --viewports 375x812,768x1024 --timeout 3000 --name t3 --out-dir "$OUT/t3"
+bgwait
+want_exit() { if [ "$(cat "$OUT/$1.exit")" = "$2" ]; then pass "$1 (exit $2)"; else bad "$1 (exit $(cat "$OUT/$1.exit"), want $2)"; fi; }
+for n in t1-screenshot t1-measure t1-shots; do want_exit $n 0; done
+for n in t2-lone-viewport t2-concurrency-1 t2-same-width-twice; do
+  want_exit $n 5
+  check "$n-gives-up-at-30000" "$OUT/$n.json" 'j.error.code==="TIMEOUT"&&/exceeded 30000ms/.test(j.error.message)'
+done
+want_exit t3-explicit-timeout 5
+check t3-explicit-timeout-wins "$OUT/t3-explicit-timeout.json" '/exceeded 3000ms/.test(j.error.message)'
+
 echo "== --ready"
 T0=$(now_ms); expect w1-idle-wait 0 node scripts/screenshot.js --url "$U/render?late=800&poll=6000" --selector '#late' --name w1 --out-dir "$OUT/w1"; T1=$(now_ms)
 expect w1-ready 0 node scripts/screenshot.js --url "$U/render?late=800&poll=6000" --selector '#late' --ready '#late' --name w1r --out-dir "$OUT/w1"; T2=$(now_ms)

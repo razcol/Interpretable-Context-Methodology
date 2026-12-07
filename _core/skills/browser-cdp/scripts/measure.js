@@ -6,7 +6,7 @@
 // Viewports load at the same time, each in its own fresh tab with the cache off (--concurrency, default 3, 1 to 6; headed browsers get 1).
 // --ready CSS replaces the fixed network-idle wait (see screenshot.js).
 import path from 'node:path';
-import { parseArgs, run, withBrowser, freshPage, gotoStable, freezeAnimations, parseViewport, slugFromUrl, ensureDir, fileInfo, profileOf, timeoutOf, waitForSelector, concurrencyOf, readyOf, eachViewport, unwrapAll, CliError, EXIT, DEFAULT_OUT } from './lib.js';
+import { parseArgs, run, withBrowser, freshPage, gotoStable, freezeAnimations, parseViewport, slugFromUrl, ensureDir, fileInfo, profileOf, timeoutOf, runsConcurrently, waitForSelector, concurrencyOf, readyOf, eachViewport, unwrapAll, CliError, EXIT, DEFAULT_OUT } from './lib.js';
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
 
@@ -46,14 +46,15 @@ run(async () => {
   const viewports = (args.viewports || '1920x1080,1440x900,1100x800').split(',').map((s) => parseViewport(s.trim()));
   const outDir = ensureDir(args.outDir || DEFAULT_OUT);
   const base = args.name || slugFromUrl(url);
-  const timeout = timeoutOf(args);
   const ready = readyOf(args);
   concurrencyOf(args, null); // bad --concurrency is USAGE before any browser work
 
   const result = await withBrowser(profileOf(args), async (browser, status) => {
     const limit = concurrencyOf(args, status);
+    const concurrent = runsConcurrently(viewports, limit);
+    const timeout = timeoutOf(args, concurrent);
     const done = await eachViewport(viewports, limit, async (vp) => {
-      const page = await freshPage(browser, vp, { window: limit > 1 && viewports.length > 1 });
+      const page = await freshPage(browser, vp, { window: concurrent });
       try {
         await gotoStable(page, url, { timeout, waitFor: args.waitFor, ready });
         await freezeAnimations(page);

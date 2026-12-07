@@ -11,7 +11,7 @@
 // A selector that is not on the page gives applied:false (exit stays 0). Schema: see scripts/annotate.js.
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseArgs, run, withBrowser, freshPage, gotoStable, freezeAnimations, parseViewport, slugFromUrl, ensureDir, fileInfo, profileOf, timeoutOf, waitForSelector, concurrencyOf, readyOf, eachViewport, unwrapAll, mapError, CliError, EXIT, DEFAULT_OUT } from './lib.js';
+import { parseArgs, run, withBrowser, freshPage, gotoStable, freezeAnimations, parseViewport, slugFromUrl, ensureDir, fileInfo, profileOf, timeoutOf, runsConcurrently, waitForSelector, concurrencyOf, readyOf, eachViewport, unwrapAll, mapError, CliError, EXIT, DEFAULT_OUT } from './lib.js';
 import { loadAnnotations, withAnnotations } from './annotate.js';
 import { loadShots, fileSuffix, vpKey, captureOrder } from './shots.js';
 
@@ -69,7 +69,8 @@ async function shotsPage(browser, vp, shots, o) {
 async function runShots(browser, status, shots, viewports, o, args) {
   const pageViewports = viewports.filter((vp) => shots.some((s) => s.viewports.includes(vpKey(vp))));
   const limit = concurrencyOf(args, status);
-  const done = await eachViewport(pageViewports, limit, (vp) => shotsPage(browser, vp, shots.filter((s) => s.viewports.includes(vpKey(vp))), { ...o, window: limit > 1 && pageViewports.length > 1 }));
+  const concurrent = runsConcurrently(pageViewports, limit);
+  const done = await eachViewport(pageViewports, limit, (vp) => shotsPage(browser, vp, shots.filter((s) => s.viewports.includes(vpKey(vp))), { ...o, timeout: timeoutOf(args, concurrent), window: concurrent }));
   const pages = [];
   const byShot = new Map(shots.map((s) => [s.index, []]));
   done.forEach((d, i) => {
@@ -110,14 +111,14 @@ run(async () => {
   const shots = loadShots(args, viewports);
   const outDir = ensureDir(args.outDir || DEFAULT_OUT);
   const base = args.name || slugFromUrl(args.url);
-  const timeout = timeoutOf(args);
   const suffix = fileSuffix(args.selector, args.fullPage);
   const one = { selector: args.selector, fullPage: args.fullPage, annotations };
 
   return withBrowser(profileOf(args), async (browser, status) => {
     const limit = concurrencyOf(args, status);
-    const concurrent = limit > 1 && new Set(viewports.map(vpKey)).size > 1; // a lone tab needs no window of its own
-    if (shots) return runShots(browser, status, shots, viewports, { url: args.url, outDir, timeout, waitFor: args.waitFor, ready }, args);
+    const concurrent = runsConcurrently(viewports, limit); // a lone tab needs no window of its own
+    if (shots) return runShots(browser, status, shots, viewports, { url: args.url, outDir, waitFor: args.waitFor, ready }, args);
+    const timeout = timeoutOf(args, concurrent);
     const done = await eachViewport(viewports, limit, async (vp) => {
       const page = await freshPage(browser, vp, { window: concurrent });
       try {

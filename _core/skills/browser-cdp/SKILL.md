@@ -71,7 +71,7 @@ Success: `{"ok": true, ...}` and exit 0. Failure: `{"ok": false, "error": {"code
 | 2 | BROWSER_NOT_RUNNING, BROWSER_UNREACHABLE | Run `browser.js start`. |
 | 3 | NAVIGATION_FAILED | Page unreachable (DNS, refused, bad TLS). |
 | 4 | ELEMENT_NOT_FOUND | Selector not present within `--timeout`. |
-| 5 | TIMEOUT | Navigation or wait exceeded `--timeout` (default 30000 ms). |
+| 5 | TIMEOUT | Navigation or wait exceeded `--timeout` (default 30000 ms; 60000 ms when several viewport pages run at once, see `references/one-render.md`). |
 | 6 | ASSERTION_FAILED | An `assert_*` step did not hold. |
 | 10 | DIFF_DETECTED | Only with `diff.js --fail-on-diff`. |
 | 11 | OVERFLOW_DETECTED | `measure.js`: at least one viewport scrolls sideways. `error.details` holds the full per-viewport result. |
@@ -82,7 +82,7 @@ An HTTP 404 or 500 is not a script failure. Check `status` in the JSON.
 ## Determinism rules (already built in, do not fight them)
 
 - Each screenshot, snapshot, capture and navigate call opens a fresh tab and closes it after. Each viewport of `screenshot.js` and `measure.js` is its own fresh tab with the cache off, set to its width before the page loads. The viewports of one call load at the same time (default 3 tabs, `--concurrency`).
-- Device scale factor 1, animations and transitions disabled, reduced motion on, fonts awaited, network idle awaited.
+- Device scale factor 1, animations and transitions disabled, reduced motion on, fonts awaited, network idle awaited (or the `--ready` element, see `references/one-render.md`).
 - File names are `<name>__<W>x<H>[__full|__sel-x].png`. Same command, same names.
 - Page text, time, ads and other live content can still change pixels. For diffs on live sites use `--max-diff-ratio` and compare against a baseline from the same machine.
 

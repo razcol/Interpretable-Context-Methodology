@@ -1,5 +1,5 @@
 // Fixture server for the one-render tests. Usage: node fixtures/render-serve.js PORT
-// GET /render?delay=MS&late=MS&poll=MS[&hidden=1][&img=MS]  page whose body reads window.innerWidth at parse time, cached for an hour if a client lets it
+// GET /render?delay=MS (up to 40000)&late=MS&poll=MS[&hidden=1][&img=MS]  page whose body reads window.innerWidth at parse time, cached for an hour if a client lets it
 //   late inserts #late after MS (display:none with hidden=1; holding an image that takes img ms with img=MS); poll keeps one request open
 // GET /asset.css                        stylesheet, cached for an hour if a client lets it
 // GET /slow.png?ms=MS                  a 1x1 PNG after MS
@@ -73,7 +73,7 @@ http
       return setTimeout(() => {
         res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'max-age=3600' });
         res.end(page(clamp(u.searchParams.get('late'), 10000), clamp(u.searchParams.get('poll'), 20000), u.searchParams.get('hidden') === '1', clamp(u.searchParams.get('img'), 10000)));
-      }, clamp(u.searchParams.get('delay'), 10000));
+      }, clamp(u.searchParams.get('delay'), 40000));
     }
     if (u.pathname === '/asset.css') {
       state.counts.asset++;

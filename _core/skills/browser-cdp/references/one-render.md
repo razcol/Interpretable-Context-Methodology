@@ -15,8 +15,8 @@
 - Chrome shows only one tab per window, and a hidden tab gets no animation frames. So when more than one tab runs at once, each gets its own window and renders like a lone foreground tab. Opening three windows costs about 1 s.
 - A headed browser always runs one at a time. A single viewport, or `--concurrency 1`, uses one ordinary tab as before.
 - Each extra tab is one more render on the server, and on a CMS-backed app about 10 to 12 more parallel CMS queries. If the server or CMS struggles, use `--concurrency 1`.
-- If a viewport fails, no new tab starts, running tabs finish, and the error is the one of the first failed viewport in `--viewports` order. Files of other viewports may already be written.
-- Concurrent loads on a slow dev server take longer each. On a dev server pass `--timeout 60000` (the first-compile rule in `../../next-dev-loop-fast/SKILL.md`, "Warm and wait").
+- If a viewport fails, no new tab starts, running tabs finish, and the error is the one of the first failed viewport in `--viewports` order. Files of other viewports may already be written. With a width repeated but not next to its twin (`A,B,C,A`), the repeat runs in A's worker and can stop C before it starts, so the error can differ from a one-by-one run.
+- Concurrent loads on a slow dev server take longer each. When more than one viewport page runs at once and the call has no `--timeout`, the default is 60000 ms instead of 30000 ms (for `--shots`, counted over the widths that have rows). A lone viewport, `--concurrency 1` and a headed browser keep 30000 ms. `--timeout MS` always wins. Only the wait before a failing call gives up changes.
 
 ## Several rows from one load (`screenshot.js --shots`)
 
@@ -46,14 +46,14 @@ Output:
 ```json
 {"ok": true, "url": "...", "finalUrl": "...", "status": 200,
  "pages": [{"viewport": "375x812", "status": 200, "finalUrl": "...", "networkSettled": true}],
- "screenshots": [{"name": "row3", "viewport": "375x812", "selector": "#hero", "path": "...", "bytes": 1, "sha256": "...", "image": {"width": 375, "height": 90}, "networkSettled": true}]}
+ "screenshots": [{"name": "row3", "viewport": "375x812", "path": "...", "bytes": 1, "sha256": "...", "image": {"width": 375, "height": 90}, "networkSettled": true, "selector": "#hero"}]}
 ```
 
-`screenshots` is in row order, then viewport order. `selector` and `fullPage` appear only on rows that have them, `annotations` only on rows with annotations.
+`screenshots` is in row order, then viewport order. `selector` and `fullPage` come last and appear only on rows that have them. `annotations` appears only on rows with annotations. Key order inside an entry is not a contract.
 
 Inside one page the captures run as: viewport shots, then element shots, then full-page shots, each group in row order. Before every capture after the first the page scrolls to the top, so an element capture starts as it would after a fresh load. The pixels equal one load per row (checked in `fixtures/run-one-render.sh`). A page that changes after scrolling (reveal-once content, a header that stays collapsed) can still differ from a fresh load: give that row its own call.
 
-A failing row does not stop the others. The call finishes every row, then exits with the code of the first failure and puts the whole result in `error.details`: `{url, finalUrl, status, pages, screenshots, failed: [{name, viewport, code, message}]}`. A page that does not load fails each of its rows with that code.
+A failing row does not stop the others. The call finishes every row, then exits with the code of the first failure and puts the whole result in `error.details`: `{url, finalUrl, status, pages, screenshots, failed: [{name, viewport, code, message, details?}]}`. A page that does not load fails each of its rows with that code.
 
 ## `--ready CSS` (both scripts)
 
@@ -83,4 +83,4 @@ The gain is per URL. Rows on different URLs share nothing and only get the concu
 
 ## Tests
 
-`PORT=<free> BCDP_HOME=<tmp> bash fixtures/run-one-render.sh` and `... bash fixtures/run-compat.sh <base copy of this folder>`. Both need a throwaway browser; see "Files" in `../SKILL.md`.
+`PORT=<free> BCDP_HOME=<tmp> bash fixtures/run-one-render.sh` (the timeout default checks t1 to t3 take about 100 s) and `... bash fixtures/run-compat.sh <base copy of this folder>`. Both need a throwaway browser; see "Files" in `../SKILL.md`.
