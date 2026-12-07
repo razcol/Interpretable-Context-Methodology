@@ -92,6 +92,8 @@ A page that needs no login: run the check as a new visitor. An HTTP status is no
 
 A section not on the page (`ELEMENT_NOT_FOUND`) means the CMS page does not include it yet. The row is NOT VERIFIED with "not placed on <path>", not FAIL.
 
+A `TIMEOUT` (exit 5) is not FAIL. Repeat the call once with a larger `--timeout` (for example `240000`). If it times out again, the row is NOT VERIFIED with "timeout at <N> ms".
+
 ## Pages behind a login
 
 Read the root's row in `<data-root>/workspaces/ticket-execution/repos.md` "Test logins". `L` is its steps file under `<data-root>/workspaces/ticket-execution/logins/`, and `S` is the secrets file that section names (`~/.config/ticket-execution/test-logins.env` by default). Do not open `S`. Each check is one call: a fresh context, the documented sign-in, then the row in the same tab.
