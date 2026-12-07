@@ -1,10 +1,12 @@
 // Usage: node scripts/measure.js --url URL [--viewports 1920x1080,1440x900,1100x800] [--selector CSS]
-//        [--out-dir DIR] [--name BASE] [--wait-for CSS] [--profile NAME] [--timeout MS]
+//        [--out-dir DIR] [--name BASE] [--wait-for CSS | --ready CSS] [--profile NAME] [--timeout MS] [--concurrency N]
 // Local pages only: http://localhost, http://127.0.0.1 or file://.
 // For each viewport: horizontal overflow of the page, the box of --selector, and a screenshot of it
 // (or of the viewport without --selector). Exit 11 when any viewport overflows.
+// Viewports load at the same time, each in its own fresh tab with the cache off (--concurrency, default 3, 1 to 6; headed browsers get 1).
+// --ready CSS replaces the fixed network-idle wait (see screenshot.js).
 import path from 'node:path';
-import { parseArgs, run, withBrowser, freshPage, gotoStable, freezeAnimations, parseViewport, slugFromUrl, ensureDir, fileInfo, profileOf, timeoutOf, waitForSelector, CliError, EXIT, DEFAULT_OUT } from './lib.js';
+import { parseArgs, run, withBrowser, freshPage, gotoStable, freezeAnimations, parseViewport, slugFromUrl, ensureDir, fileInfo, profileOf, timeoutOf, waitForSelector, concurrencyOf, readyOf, eachViewport, unwrapAll, CliError, EXIT, DEFAULT_OUT } from './lib.js';
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
 
@@ -37,7 +39,7 @@ function measurePage(selector) {
 
 run(async () => {
   const args = parseArgs(process.argv.slice(2), {
-    strings: ['url', 'out-dir', 'viewports', 'name', 'selector', 'wait-for', 'profile', 'timeout'],
+    strings: ['url', 'out-dir', 'viewports', 'name', 'selector', 'wait-for', 'ready', 'profile', 'timeout', 'concurrency'],
     required: ['url'],
   });
   const url = checkLocalUrl(args.url);
@@ -45,13 +47,15 @@ run(async () => {
   const outDir = ensureDir(args.outDir || DEFAULT_OUT);
   const base = args.name || slugFromUrl(url);
   const timeout = timeoutOf(args);
+  const ready = readyOf(args);
+  concurrencyOf(args, null); // bad --concurrency is USAGE before any browser work
 
-  const result = await withBrowser(profileOf(args), async (browser) => {
-    const results = [];
-    for (const vp of viewports) {
-      const page = await freshPage(browser, vp);
+  const result = await withBrowser(profileOf(args), async (browser, status) => {
+    const limit = concurrencyOf(args, status);
+    const done = await eachViewport(viewports, limit, async (vp) => {
+      const page = await freshPage(browser, vp, { window: limit > 1 && viewports.length > 1 });
       try {
-        await gotoStable(page, url, { timeout, waitFor: args.waitFor });
+        await gotoStable(page, url, { timeout, waitFor: args.waitFor, ready });
         await freezeAnimations(page);
         const measured = await page.evaluate(measurePage, args.selector || null);
         const file = path.join(outDir, `${base}__${vp.width}x${vp.height}__measure.png`);
@@ -62,11 +66,12 @@ run(async () => {
           await page.screenshot({ path: file });
         }
         const overflowPx = Math.max(0, measured.scrollWidth - measured.innerWidth);
-        results.push({ viewport: `${vp.width}x${vp.height}`, ...measured, overflow: overflowPx > 0, overflowPx, screenshot: fileInfo(file) });
+        return { viewport: `${vp.width}x${vp.height}`, ...measured, overflow: overflowPx > 0, overflowPx, screenshot: fileInfo(file) };
       } finally {
         await page.close();
       }
-    }
+    }, { stopOnError: true });
+    const results = unwrapAll(done);
     return { url, selector: args.selector || null, results, pass: results.every((entry) => !entry.overflow) };
   });
   if (!result.pass) {

@@ -43,11 +43,11 @@ A profile name must match `^[a-z0-9][a-z0-9-]{0,40}$`: lowercase letters, digits
 | Need | Script | Key arguments | You get |
 |------|--------|---------------|---------|
 | Is this page reachable and ready? | `navigate.js` | `--url`, `--fresh-context` for a visitor with no cookies or storage | status, final URL, title, ready time |
-| Screenshot(s) | `screenshot.js` | `--url`, `--viewports 375x812,1280x800`, `--full-page` or `--selector`, optional `--annotations` / `--annotations-file` | PNG paths, sizes, sha256, per-annotation `applied` results |
+| Screenshot(s) | `screenshot.js` | `--url`, `--viewports 375x812,1280x800`, `--full-page` or `--selector`, optional `--annotations` / `--annotations-file`, `--shots` / `--shots-file` (several rows from one load), `--ready`, `--concurrency` | PNG paths, sizes, sha256, per-annotation `applied` results |
 | Console, page errors, failed/4xx requests | `capture.js` | `--url`, `--out details.json` | counts plus the first 50 of each |
 | Page structure for reasoning | `snapshot.js` | `--url`, `--mode a11y\|dom\|html\|text`, `--selector` | file path plus stats |
 | Compare two screenshots | `diff.js` | `--baseline`, `--current`, `--max-diff-ratio`, `--init` | match, diff ratio, diff PNG |
-| Does a local page scroll sideways? | `measure.js` | `--url` (localhost or file:// only), `--viewports 1920x1080,1440x900,1100x800`, `--selector` | per viewport: `scrollWidth`, `innerWidth`, `overflowPx`, section box, screenshot |
+| Does a local page scroll sideways? | `measure.js` | `--url` (localhost or file:// only), `--viewports 1920x1080,1440x900,1100x800`, `--selector`, `--ready`, `--concurrency` | per viewport: `scrollWidth`, `innerWidth`, `overflowPx`, section box, screenshot |
 | Click, type, submit, assert | `interact.js` | `--steps '[...]'`, optional `--url`, `--fresh-context`, `--secrets-file`, `--responses` | per-step results, console errors, matched responses |
 | Cookies and localStorage | `state.js` | `cookies-get`, `cookies-set`, `storage-get`, ... | redacted values by default |
 
@@ -81,10 +81,14 @@ An HTTP 404 or 500 is not a script failure. Check `status` in the JSON.
 
 ## Determinism rules (already built in, do not fight them)
 
-- Each screenshot, snapshot, capture and navigate call opens a fresh tab and closes it after.
+- Each screenshot, snapshot, capture and navigate call opens a fresh tab and closes it after. Each viewport of `screenshot.js` and `measure.js` is its own fresh tab with the cache off, set to its width before the page loads. The viewports of one call load at the same time (default 3 tabs, `--concurrency`).
 - Device scale factor 1, animations and transitions disabled, reduced motion on, fonts awaited, network idle awaited.
 - File names are `<name>__<W>x<H>[__full|__sel-x].png`. Same command, same names.
 - Page text, time, ads and other live content can still change pixels. For diffs on live sites use `--max-diff-ratio` and compare against a baseline from the same machine.
+
+## One render per row
+
+A verify row usually needs one URL at several widths, and a pass often has several rows on one URL. Do not call `screenshot.js` once per row and width. Name all widths in `--viewports` (they load at the same time) and put all rows of that URL in one `--shots` array (one page load per width). `--ready CSS` waits for the named element instead of a fixed network-idle wait. Concurrency cap and headed rule, `--shots` schema and output, failure output, `--ready` rules and examples: `references/one-render.md`. Existing calls need no change.
 
 ## Annotated screenshots
 
@@ -153,8 +157,9 @@ When a step fails, the error is `{"ok": false, "error": {"code", "message", "det
 
 - `references/setup.md`: install and verify
 - `references/recipes.md`: the first test case, visual regression loop, login reuse, data gathering
+- `references/one-render.md`: concurrent viewports, `--shots`, `--ready`, `--concurrency`
 - `references/troubleshooting.md`: common failures and fixes
-- `fixtures/`: a local test page and server plus `run-all.sh`, `run-extra.sh`, `run-persist.sh`, `run-annotate.sh` to re-verify the scripts after any change
+- `fixtures/`: a local test page and server plus `run-all.sh`, `run-extra.sh`, `run-persist.sh`, `run-annotate.sh` to re-verify the scripts after any change. `run-one-render.sh` and `run-compat.sh` need a throwaway browser: `BCDP_HOME=<tmp dir>`, `node scripts/browser.js start --port <free port>`, then `PORT=<free port> OLD=<base copy of this folder> bash fixtures/run-one-render.sh [OUT_DIR]` and `PORT=<free port> bash fixtures/run-compat.sh <base copy of this folder> [OUT_DIR]`. They start their own fixture servers and never use a real site
 - `<data-root>/log/browser-cdp/LOG.md`: usage log, keep updating
 
 ## Checking a section export

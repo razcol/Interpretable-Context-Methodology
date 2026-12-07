@@ -9,7 +9,7 @@ Main job: every page load during checking is fast and fresh. Pre-flight first, t
 
 ## Status
 
-Built: pre-flight (`scripts/preflight.py`), the GraphQL plan prefetch (`scripts/gql-prefetch.cjs`, summary in `scripts/prefetch_report.py`) and the lockfile-keyed `node_modules` template (`scripts/nm_template.py`). Planned, not built: concurrent viewport and multi-selector capture in `browser-cdp`.
+Built: pre-flight (`scripts/preflight.py`), the GraphQL plan prefetch (`scripts/gql-prefetch.cjs`, summary in `scripts/prefetch_report.py`) and the lockfile-keyed `node_modules` template (`scripts/nm_template.py`). `browser-cdp` captures all viewports and rows of a URL from one render (step 4).
 
 Measured on ora (Next 16). Next 14 (jaecoo, omoda) and smart are untested: the preload passes every call through when it cannot see the page request. Per project: `references/project-matrix.md`.
 
@@ -54,7 +54,7 @@ Load each URL once and wait for HTTP 200 before any screenshot. The first compil
 
 ## 4. Capture
 
-Use `browser-cdp` (`../browser-cdp/SKILL.md`, "Which script to run"). One call per URL and viewport set today. All viewports and selectors of a URL from one render is planned.
+Use `browser-cdp` (`../browser-cdp/SKILL.md`, "One render per row"). Capture each URL with one `screenshot.js` call that names all its viewports and all its rows on that URL, so each width loads once and the widths load at the same time. Options, file names and output: `../browser-cdp/references/one-render.md`.
 
 ## 5. Freshness rules
 

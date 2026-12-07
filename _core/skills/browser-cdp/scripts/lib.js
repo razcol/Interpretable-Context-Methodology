@@ -63,7 +63,7 @@ export async function run(main) {
   process.exit(code);
 }
 
-function mapError(e) {
+export function mapError(e) {
   if (e instanceof CliError) return e;
   if (e && e.name === 'TimeoutError') return new CliError('TIMEOUT', e.message, EXIT.TIMEOUT);
   return new CliError('INTERNAL', e && e.message ? e.message : String(e), EXIT.INTERNAL);
@@ -222,7 +222,7 @@ export async function withBrowser(profile, fn) {
     throw new CliError('BROWSER_UNREACHABLE', `Could not connect to Chrome on port ${status.port}: ${e.message}`, EXIT.BROWSER);
   }
   try {
-    return await fn(browser);
+    return await fn(browser, status);
   } finally {
     await browser.disconnect();
   }
@@ -236,8 +236,14 @@ export function parseViewport(s) {
   return { width: Number(m[1]), height: Number(m[2]) };
 }
 
-export async function freshPage(browser, viewport) {
-  const page = await browser.newPage();
+/**
+ * `window: true` is for tabs that load at the same time. Chrome keeps only one tab per window visible; the others report
+ * document.visibilityState "hidden" and get no animation frames, which can leave scroll-reveal or IntersectionObserver
+ * content unrendered. A tab in its own window is visible, so it renders like a lone foreground tab.
+ * (Focus emulation was tried instead; with it, screenshots of several tabs sometimes never returned.)
+ */
+export async function freshPage(browser, viewport, { window = false } = {}) {
+  const page = await browser.newPage(window ? { type: 'window' } : undefined);
   await page.setViewport({ ...viewport, deviceScaleFactor: 1 });
   // The profile persists on disk, so without this a repeat visit can come back as 304 and depend on cache state.
   await page.setCacheEnabled(false);
@@ -245,7 +251,7 @@ export async function freshPage(browser, viewport) {
   return page;
 }
 
-export async function gotoStable(page, url, { timeout = 30000, waitFor } = {}) {
+export async function gotoStable(page, url, { timeout = 30000, waitFor, ready } = {}) {
   if (!/^(https?|file):\/\//.test(url) && url !== 'about:blank') {
     throw new CliError('USAGE', `URL must start with http://, https:// or file:// (got "${url}")`, EXIT.USAGE);
   }
@@ -256,6 +262,12 @@ export async function gotoStable(page, url, { timeout = 30000, waitFor } = {}) {
     if (e && e.name === 'TimeoutError') throw new CliError('TIMEOUT', `Navigation to ${url} exceeded ${timeout}ms`, EXIT.TIMEOUT);
     throw new CliError('NAVIGATION_FAILED', `Navigation to ${url} failed: ${e.message}`, EXIT.NAVIGATION);
   }
+  if (ready) {
+    // Condition wait: replaces the fixed network-idle wait, so idle is not measured (networkSettled is null).
+    await waitReady(page, ready, timeout);
+    await page.evaluate(() => (document.fonts ? document.fonts.ready.then(() => true) : true));
+    return { status: res ? res.status() : null, finalUrl: page.url(), networkSettled: null, ready };
+  }
   let settled = true;
   try {
     await page.waitForNetworkIdle({ idleTime: 500, timeout: Math.min(timeout, 10000) });
@@ -265,6 +277,30 @@ export async function gotoStable(page, url, { timeout = 30000, waitFor } = {}) {
   if (waitFor) await waitForSelector(page, waitFor, timeout);
   await page.evaluate(() => (document.fonts ? document.fonts.ready.then(() => true) : true));
   return { status: res ? res.status() : null, finalUrl: page.url(), networkSettled: settled };
+}
+
+/** Runs in the page. The selector arrives as data; no string is evaluated. */
+function isReady(selector) {
+  const el = document.querySelector(selector);
+  if (!el) return false;
+  const r = el.getBoundingClientRect();
+  const cs = getComputedStyle(el);
+  if (r.width === 0 || r.height === 0 || cs.visibility === 'hidden' || cs.display === 'none') return false;
+  const imgs = el.matches('img') ? [el] : [...el.querySelectorAll('img')];
+  return imgs.every((img) => img.loading === 'lazy' || img.complete);
+}
+
+/** Wait until the element exists, is visible and its non-lazy images are loaded. ELEMENT_NOT_FOUND if it never exists, TIMEOUT if it exists but never gets ready. */
+export async function waitReady(page, selector, timeout = 30000) {
+  const t0 = Date.now();
+  await waitForSelector(page, selector, timeout);
+  const left = Math.max(1, timeout - (Date.now() - t0));
+  try {
+    await page.waitForFunction(isReady, { timeout: left, polling: 100 }, selector);
+  } catch (e) {
+    if (e && e.name === 'TimeoutError') throw new CliError('TIMEOUT', `Element "${selector}" was not visible with its images loaded within ${timeout}ms`, EXIT.TIMEOUT, { selector });
+    throw e;
+  }
 }
 
 export async function waitForSelector(page, selector, timeout = 30000, opts = {}) {
@@ -300,6 +336,70 @@ export function sha256File(file) {
 export function fileInfo(file) {
   const abs = path.resolve(file);
   return { path: abs, bytes: fs.statSync(abs).size, sha256: sha256File(abs) };
+}
+
+// ---------------------------------------------------------------- concurrency
+
+export const DEFAULT_CONCURRENCY = 3;
+export const MAX_CONCURRENCY = 6;
+
+/** --concurrency N (1 to 6, default 3). A headed browser always gets 1: background tabs of a headed window can be throttled. */
+export function concurrencyOf(args, status) {
+  let n = DEFAULT_CONCURRENCY;
+  if (args.concurrency !== undefined) {
+    if (!/^\d+$/.test(args.concurrency) || Number(args.concurrency) < 1 || Number(args.concurrency) > MAX_CONCURRENCY) {
+      throw new CliError('USAGE', `--concurrency must be an integer from 1 to ${MAX_CONCURRENCY} (got "${args.concurrency}")`, EXIT.USAGE);
+    }
+    n = Number(args.concurrency);
+  }
+  return status && status.headed ? 1 : n;
+}
+
+/** --ready CSS and --wait-for CSS do different waits; naming both is ambiguous. */
+export function readyOf(args) {
+  if (args.ready !== undefined && args.waitFor !== undefined) throw new CliError('USAGE', 'Use either --ready or --wait-for, not both', EXIT.USAGE);
+  if (args.ready !== undefined && args.ready === '') throw new CliError('USAGE', '--ready needs a CSS selector', EXIT.USAGE);
+  return args.ready;
+}
+
+/**
+ * Run fn(item, index) for each viewport with at most `limit` in flight. Tasks start in input order.
+ * Items with the same viewport run one after the other inside one worker (a repeated viewport still overwrites its file in order).
+ * Returns [{value} | {error} | undefined] by index. With stopOnError no new task starts after a failure; running ones finish.
+ */
+export async function eachViewport(items, limit, fn, { stopOnError = false } = {}) {
+  const groups = new Map();
+  items.forEach((item, i) => {
+    const k = `${item.width}x${item.height}`;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(i);
+  });
+  const queue = [...groups.values()];
+  const results = new Array(items.length);
+  let stop = false;
+  let next = 0;
+  const worker = async () => {
+    while (!stop && next < queue.length) {
+      for (const i of queue[next++]) {
+        if (stop) break;
+        try {
+          results[i] = { value: await fn(items[i], i) };
+        } catch (error) {
+          results[i] = { error };
+          if (stopOnError) stop = true;
+        }
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(Math.max(1, limit), queue.length) }, worker));
+  return results;
+}
+
+/** The error of the lowest-index failed task, else the values in input order. */
+export function unwrapAll(results) {
+  const failed = results.find((r) => r && r.error);
+  if (failed) throw failed.error;
+  return results.map((r) => r.value);
 }
 
 export const COMMON_STRINGS = ['profile', 'timeout'];
