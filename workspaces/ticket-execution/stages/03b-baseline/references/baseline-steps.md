@@ -59,10 +59,10 @@ The shot names match stage 05 (`row<N>__<W>x<H>.png`, `<N>` the checklist row nu
 
 | Check in plan | Command |
 |---------------|---------|
-| screenshot, measure | `node $B/scripts/screenshot.js --profile <p> --url "http://localhost:<port><path>" --viewports <W>x<H>,... [--selector '<css>'] --name row<N> --out-dir $R/shots --timeout 60000` |
+| screenshot, measure | `node $B/scripts/screenshot.js --profile <p> --url "http://localhost:<port><path>" --viewports <W>x<H>,... [--selector '<css>'] --name row<N> --out-dir $R/shots --timeout 120000` |
 | interact | The `interact.js` call with the row's steps, ending in `{"action":"screenshot","name":"row<N>__<W>x<H>"}`, and no `assert_*` step that depends on the change |
 
-On a page that needs no login, the clean page is the baseline. Use `--timeout 60000` on the first call to a page; the first compile takes about 30 seconds. A baseline is a screenshot, not a check: no row is PASS or FAIL here, and an `assert_*` step is not run.
+On a page that needs no login, the clean page is the baseline. Use `--timeout 120000` on the first call to a page; the first compile takes about 30 seconds. A baseline is a screenshot, not a check: no row is PASS or FAIL here, and an `assert_*` step is not run.
 
 A baseline of a section the clean branch does not have yet (new component) is expected to be missing: `ELEMENT_NOT_FOUND` with a `--selector` row is "Not captured: not on the clean branch", not an error. Capture the full page for that row only when the row has no selector.
 

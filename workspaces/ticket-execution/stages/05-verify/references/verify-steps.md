@@ -58,13 +58,13 @@ Run it as a background shell command with no sandbox and full network, then wait
 
 | Check in plan | Command |
 |---------------|---------|
-| screenshot | `node $B/scripts/screenshot.js --profile <p> --url "http://localhost:<port><path>" --viewports <W>x<H>,... [--selector '<css>'] --name row<N> --out-dir $R/shots [--annotations '[...]']` (see "Annotated screenshots") |
-| measure | `node $B/scripts/measure.js --profile <p> --url "http://localhost:<port><path>" --viewports ... [--selector '<css>'] --name row<N> --out-dir $R/shots --timeout 60000` (exit 11 is FAIL; `overflowPx` per width) |
+| screenshot | `node $B/scripts/screenshot.js --profile <p> --url "http://localhost:<port><path>" --viewports <W>x<H>,... [--selector '<css>'] --name row<N> --out-dir $R/shots --timeout 120000 [--annotations '[...]']` (see "Annotated screenshots") |
+| measure | `node $B/scripts/measure.js --profile <p> --url "http://localhost:<port><path>" --viewports ... [--selector '<css>'] --name row<N> --out-dir $R/shots --timeout 120000` (exit 11 is FAIL; `overflowPx` per width) |
 | interact | `node $B/scripts/interact.js --profile <p> --url "http://localhost:<port><path>" --steps '[...]'` with `assert_*` steps for the expected result |
 | view source | `curl -s -H 'Cache-Control: no-cache' "http://localhost:<port><path>"` and search the served HTML for the asked markup (heading level, `alt`, `loading="lazy"`, text present in the source) |
 | errors | `node $B/scripts/capture.js --profile <p> --url "http://localhost:<port><path>" --out $R/capture-<N>.json` |
 
-Use `--timeout 60000` on the first call to a page; the first compile takes about 30 seconds. Heights for widths: 1920x1080, 1440x900, 1100x800, 768x1024, 375x812.
+Use `--timeout 120000` on the first call to a page; the first compile takes about 30 seconds. Heights for widths: 1920x1080, 1440x900, 1100x800, 768x1024, 375x812.
 
 Extra widths: besides the plan's widths, check one width between each adjacent pair of breakpoints the changed styles use, plus one below the lowest and one above the highest when the plan's widths do not cover them. Read the breakpoints from the changed code (for example the theme's breakpoint values or the media queries in the changed files). An extra width uses the height of the nearest listed width above it (above 1920, use 1080). Check an extra width against the acceptance line only (the change and keep rules below do not apply), and write Evidence `extra width, no baseline` with the file and width.
 
