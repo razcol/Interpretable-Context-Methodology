@@ -12,7 +12,9 @@ standard library only. Every command prints one JSON object.
   commit  --ws WS --key KEY [--stage S] commit only this run's folder in the data repo (serialized)
   end     --ws WS --key KEY --claim-id ID
                                         end the run: drop its claims, then commit its folder
-  list    [--ws WS]                     every claim, live or stale (`status` shows the live ones)
+  list    [--ws WS] [--checkout P] [--fail-if-live]
+                                        every claim, live or stale (`status` shows the live ones);
+                                        --fail-if-live exits 3 on a live, possibly-live or unreadable claim
 
 Deprecated: `release` is `end`, `--token` is `--claim-id`, and `claim` still prints `token`
 next to `claimId`, so callers written before `end` keep working.
@@ -54,6 +56,7 @@ RUN_META = "run.json"
 SHARED = "claims"
 OPS_LOCK = ".ops.lock"
 STALE_AFTER = 2 * 3600
+POSSIBLY_LIVE_MAX = 24 * 3600
 RANGES = {"dev": (3000, 3049), "cdp": (9340, 9399)}
 WS_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -72,9 +75,10 @@ TRANSIENT = {"bash", "sh", "dash", "zsh", "fish", "env", "timeout", "nice", "noh
 class Held(Exception):
     """A live run holds what was asked for (exit 3)."""
 
-    def __init__(self, message, holder):
+    def __init__(self, message, holder, extra=None):
         super().__init__(message)
         self.holder = holder
+        self.extra = extra
 
 
 class Bad(Exception):
@@ -134,11 +138,25 @@ def places(data=None, code=HERE):
         raise Bad(str(e))
 
 
-def check_names(ws, key):
+def check_ws(ws):
     if not WS_RE.match(ws or ""):
         raise Bad(f"bad workspace name: {ws!r}")
+
+
+def check_names(ws, key):
+    check_ws(ws)
     if not KEY_RE.match(key or "") or ".." in key:
         raise Bad(f"bad run key: {key!r}")
+
+
+def known_workspaces(data, top):
+    found = set()
+    for base in (Path(top) / "workspaces", Path(data) / "workspaces"):
+        if base.is_dir():
+            for child in base.iterdir():
+                if child.is_dir() and WS_RE.match(child.name):
+                    found.add(child.name)
+    return found
 
 
 def run_dir(data, ws, key):
@@ -178,28 +196,51 @@ def ops_lock(shared):
 
 # ---------- liveness ----------
 
-def key_state(record, at=None):
-    """('live', '') or ('stale', reason) for a key claim record."""
-    if not record:
-        return "stale", "unreadable claim file"
+def key_details(record, at=None):
+    """Detailed liveness dict: state ('live'|'stale'), reason, pidAlive, ageOnly, gateState."""
+    if not isinstance(record, dict) or not record:
+        return {"state": "stale", "reason": "unreadable claim file",
+                "pidAlive": False, "ageOnly": False, "gateState": "unreadable"}
     if not alive(record.get("pid"), record.get("pidStart")):
-        return "stale", f"process {record.get('pid')} is gone"
+        return {"state": "stale", "reason": f"process {record.get('pid')} is gone",
+                "pidAlive": False, "ageOnly": False, "gateState": "stale"}
     checkout = record.get("checkout")
     if checkout and not Path(checkout).exists():
-        return "stale", f"checkout {checkout} is gone"
+        return {"state": "stale", "reason": f"checkout {checkout} is gone",
+                "pidAlive": True, "ageOnly": False, "gateState": "stale"}
     touched = record.get("touchedEpoch", 0)
-    if (at or time.time()) - touched > STALE_AFTER:
-        return "stale", f"not touched for more than {STALE_AFTER // 3600} hours"
-    return "live", ""
+    if not isinstance(touched, (int, float)) or isinstance(touched, bool):
+        touched = 0
+    age = (at if at is not None else time.time()) - touched
+    if age > STALE_AFTER:
+        gate_state = "possibly-live" if age <= POSSIBLY_LIVE_MAX else "stale"
+        return {"state": "stale", "reason": f"not touched for more than {STALE_AFTER // 3600} hours",
+                "pidAlive": True, "ageOnly": True, "gateState": gate_state}
+    return {"state": "live", "reason": "", "pidAlive": True, "ageOnly": False, "gateState": "live"}
+
+
+def key_state(record, at=None):
+    """('live', '') or ('stale', reason) for a key claim record."""
+    d = key_details(record, at=at)
+    return d["state"], d["reason"]
+
+
+def shared_details(record):
+    if not isinstance(record, dict) or not record:
+        return {"state": "stale", "reason": "unreadable claim file",
+                "pidAlive": False, "ageOnly": False, "gateState": "unreadable"}
+    owner = read(record.get("keyClaim", ""))
+    if (not isinstance(owner, dict) or not owner
+            or owner.get("pid") != record.get("pid")
+            or owner.get("pidStart") != record.get("pidStart")):
+        return {"state": "stale", "reason": "the run that made it no longer holds its key",
+                "pidAlive": False, "ageOnly": False, "gateState": "stale"}
+    return key_details(owner)
 
 
 def shared_state(record):
-    if not record:
-        return "stale", "unreadable claim file"
-    owner = read(record.get("keyClaim", ""))
-    if not owner or owner.get("pid") != record.get("pid") or owner.get("pidStart") != record.get("pidStart"):
-        return "stale", "the run that made it no longer holds its key"
-    return key_state(owner)
+    d = shared_details(record)
+    return d["state"], d["reason"]
 
 
 def summary(record):
@@ -556,8 +597,10 @@ def commit_run(ws, key, data=None, stage=None, message=None):
     data, _, _ = places(data)
     folder = run_dir(data, ws, key)
     record = read(folder / CLAIM)
-    if record and key_state(record)[0] == "live":
-        touch(folder / CLAIM, record)
+    if isinstance(record, dict) and record:
+        d = key_details(record)
+        if d["state"] == "live" or (d["pidAlive"] and d["ageOnly"]):
+            touch(folder / CLAIM, record)
     if not folder.is_dir():
         return {"commit": None, "reason": f"no run folder {folder}"}
     rel = folder.relative_to(data)
@@ -594,26 +637,70 @@ def end_run(ws, key, data=None, claim_id=None, pid=None, force=False, no_commit=
 release = end_run
 
 
-def list_claims(ws=None, data=None):
-    data, shared, _ = places(data)
-    runs = []
+def list_claims(ws=None, data=None, fail_if_live=False, checkout=None):
+    data, shared, top = places(data)
+    if ws is not None:
+        check_ws(ws)
+        if ws not in known_workspaces(data, top):
+            raise Bad(f"unknown workspace: {ws!r}")
+    target_checkout = norm(checkout) if checkout else None
+    runs, holders = [], []
     pattern = f"workspaces/{ws or '*'}/runs/*/{CLAIM}"
     for f in sorted(Path(data).glob(pattern)):
-        record = read(f) or {}
-        state, reason = key_state(record)
-        runs.append({**summary(record), "state": state, "reason": reason or None, "file": str(f)})
+        key_from_path = f.parent.name
+        ws_from_path = f.parent.parent.parent.name
+        raw = read(f)
+        corrupt = not isinstance(raw, dict) or not raw
+        record = {} if corrupt else raw
+        if target_checkout and not corrupt and record.get("checkout"):
+            if norm(record["checkout"]) != target_checkout:
+                continue
+        d = key_details(raw)
+        entry = {**summary(record), "state": d["state"], "reason": d["reason"] or None,
+                 "file": str(f), "pidAlive": d["pidAlive"], "ageOnly": d["ageOnly"]}
+        if corrupt:
+            entry.setdefault("ws", ws_from_path)
+            entry.setdefault("key", key_from_path)
+        runs.append(entry)
+        if d["gateState"] in ("live", "possibly-live", "unreadable"):
+            holders.append({"key": record.get("key") or key_from_path,
+                            "ws": record.get("ws") or ws_from_path,
+                            "state": d["gateState"], "reason": d["reason"] or None,
+                            "checkout": record.get("checkout"), "pid": record.get("pid")})
     shared_list = []
     for sub in ("ports", "targets"):
         folder = Path(shared) / sub
         for f in sorted(folder.glob("*.lock")) if folder.is_dir() else []:
-            record = read(f) or {}
+            raw = read(f)
+            record = raw if isinstance(raw, dict) else {}
             if ws and record.get("ws") != ws:
                 continue
-            state, reason = shared_state(record)
+            if target_checkout:
+                owner = read(record.get("keyClaim", ""))
+                if (isinstance(owner, dict) and owner.get("checkout")
+                        and norm(owner["checkout"]) != target_checkout):
+                    continue
+            d = shared_details(raw)
             item = {k: record.get(k) for k in ("ws", "key", "kind", "port", "path", "branch") if record.get(k)}
-            shared_list.append({"type": sub[:-1], **item, "state": state})
+            shared_list.append({"type": sub[:-1], **item, "state": d["state"],
+                                "pidAlive": d["pidAlive"], "ageOnly": d["ageOnly"]})
     live = [r for r in runs if r["state"] == "live"]
-    return {"dataRoot": str(data), "running": len(live), "runs": runs, "shared": shared_list}
+    result = {"dataRoot": str(data), "running": len(live), "runs": runs, "shared": shared_list}
+    if not fail_if_live:
+        return result
+    result["gate"] = {"blocked": bool(holders), "holders": holders}
+    if holders:
+        parts = []
+        for h in holders:
+            if h["state"] == "possibly-live":
+                parts.append(f"{h['ws']} {h['key']} (possibly-live, pid {h['pid']}; if not running, "
+                             f"clear with: run_claim.py end --ws {h['ws']} --key {h['key']} --force)")
+            elif h["state"] == "unreadable":
+                parts.append(f"{h['ws']} {h['key']} (unreadable claim.lock)")
+            else:
+                parts.append(f"{h['ws']} {h['key']} (live, pid {h['pid']})")
+        raise Held(f"claim gate blocked by {len(holders)} holder(s): " + "; ".join(parts), holders, extra=result)
+    return result
 
 
 # ---------- command line ----------
@@ -660,6 +747,10 @@ def main(argv=None):
         e.add_argument("--no-commit", action="store_true")
     ls = sub.add_parser("list", help="every claim, live or stale")
     common(ls, key=False)
+    ls.add_argument("--fail-if-live", action="store_true",
+                    help="exit 3 if any claim is live, possibly-live, or unreadable")
+    ls.add_argument("--checkout", help="only include claims for this ai-system checkout "
+                    "(corrupt claims still block)")
     args = p.parse_args(argv)
     try:
         if args.cmd == "claim":
@@ -680,9 +771,12 @@ def main(argv=None):
         elif args.cmd in ("end", "release"):
             res = end_run(args.ws, args.key, args.data_root, args.claim_id, args.pid, args.force, args.no_commit)
         else:
-            res = list_claims(args.ws, args.data_root)
+            res = list_claims(args.ws, args.data_root, fail_if_live=args.fail_if_live, checkout=args.checkout)
     except Held as e:
-        print(json.dumps({"ok": False, "error": str(e), "heldBy": e.holder}, ensure_ascii=False))
+        payload = {"ok": False, "error": str(e), "heldBy": e.holder}
+        if e.extra:
+            payload.update(e.extra)
+        print(json.dumps(payload, ensure_ascii=False))
         return 3
     except Bad as e:
         print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))

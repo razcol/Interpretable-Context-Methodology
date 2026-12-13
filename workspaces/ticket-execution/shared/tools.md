@@ -75,6 +75,7 @@ C port    --ws ticket-execution --key <RUN> --kind cdp                          
 C commit  --ws ticket-execution --key <RUN> --stage <0N-name>                                  # orchestrator, after each stage
 C end     --ws ticket-execution --key <RUN> --claim-id <claimId>                               # orchestrator, when the run stops
 C list    --ws ticket-execution                                                                # status
+C list    [--ws <ws>] [--checkout <path>] --fail-if-live                                      # merge gate (main checkout's run_claim.py; exit 3 if held)
 ```
 
 - `commit` and `end` are always two separate shell calls. Never chain them (`commit ... && end ...`): run `commit`, read its JSON, then run `end`.
@@ -84,6 +85,7 @@ C list    --ws ticket-execution                                                 
 - `target` on a work tree or branch another live run holds exits 3. On the main tree that means: use a worktree (`stages/04-implement/references/work-tree.md`).
 - The run's browser profile is the run id in lowercase (`ond-123` or `ond-123--dev--try-a`). Start it on the run's cdp port and pass `--profile` to every browser-cdp script; never the default profile or port.
 - A claim whose process is gone, whose ai-system checkout is gone, or that nothing touched for 2 hours is stale; the next `claim` on that run replaces it and reports `staleCleared`.
+- `commit` revives an age-stale claim whose PID is still alive. `list --fail-if-live` checks all workspaces by default and exits 3 on `live`, `possibly-live` (age-stale up to 24 hours with a live PID; the error prints `end --force`) or a corrupt `claim.lock`, and exits 2 on an invalid or unknown `--ws`. Plain `list` always exits 0.
 
 ## dev_server.py (stages 03b, 04, 05 and 06)
 

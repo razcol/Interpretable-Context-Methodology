@@ -27,8 +27,8 @@ Protection covers the whole process group. PPID never overrides any of these. Th
 
 | Reason | Meaning |
 |--------|---------|
-| `live port claim <kind> <port>` | A group member listens on a port a live run holds (dev 3000-3049, cdp 9340-9399) |
-| `live target claim <path>` | A member's working directory is under the work tree of a live target claim |
+| `live port claim <kind> <port>` | A group member listens on a port a live run holds (dev 3000-3049, cdp 9340-9399). An age-stale claim whose owner PID is still alive (`pidAlive` and `ageOnly` both true) counts as live, so a VM freeze never stops an active run's server |
+| `live target claim <path>` | A member's working directory is under the work tree of a live target claim (same `pidAlive` and `ageOnly` rule) |
 | `review hold <file>` | A ticket-execution state file `<runs>/<RUN>/<stage>/dev-server.json` (`startedBy: ticket-execution`) names this server: its port is listened on by a process in the record's group (or its `pid` or `listenerPid`) with a working directory under the record's `appRoot`. A finished run keeps its server up for review, and `stop <KEY>` (`dev_server.py down`) deletes the file and ends the hold |
 | `controlling terminal` | The process has a terminal, so a person started it by hand |
 | `own process tree` | This script, its ancestors, their process groups and sessions |
@@ -67,7 +67,7 @@ It never signals pid 1, itself, its ancestors or a protected group.
 
 ## Stale claims
 
-Every run, port or target claim that `run_claim.py list` marks `stale` is printed under `staleClaims` with its reason. They are left alone: clearing a stale claim is `run_claim.py`'s job (the next `claim` on that run replaces it).
+Every run, port or target claim that `run_claim.py list` marks `stale` is printed under `staleClaims` with its reason. They are left alone: clearing a stale claim is `run_claim.py`'s job (the next `claim` on that run replaces it). An age-stale claim with a live owner PID is still listed there, but its processes stay protected.
 
 ## Output
 

@@ -305,6 +305,36 @@ class ProtectionTests(unittest.TestCase):
         claims(self.s, shared=[target_claim(wt, state="stale")])
         self.assertEqual(candidate_pgids(scan(self.s)), [200])
 
+    def test_age_stale_claim_with_alive_pid_protects_ports_and_targets(self):
+        wt = self.s.ora + "/.worktrees/OND-84"
+        self.s.node(200, ppid=1, cwd=wt + "/code", port=3001)
+        self.chrome(port=9340)
+        flags = {"state": "stale", "pidAlive": True, "ageOnly": True}
+        run = {"ws": "ticket-execution", "key": "OND-84", "reason": "not touched for more than 2 hours",
+               "ports": {"dev": 3001, "cdp": 9340}, "targets": [{"path": wt}], **flags}
+        shared = [{**port_claim(3001), **flags}, {**port_claim(9340, "cdp"), **flags},
+                  {**target_claim(wt), **flags}]
+        claims(self.s, runs=[run], shared=shared)
+        res = scan(self.s)
+        self.assertEqual(res["candidates"], [])
+        self.assertEqual(sorted(protected_pgids(res)), [200, 3743847])
+        self.assertIn("run", [c["kind"] for c in res["stale"]])
+
+    def test_stale_claim_with_dead_pid_or_gone_checkout_does_not_protect(self):
+        wt = self.s.ora + "/.worktrees/OND-84"
+        self.s.node(200, ppid=1, cwd=wt + "/code", port=3001)
+        self.chrome(port=9340)
+        for alive in (False, True):
+            flags = {"state": "stale", "pidAlive": alive, "ageOnly": False}
+            run = {"ws": "ticket-execution", "key": "OND-84", "reason": "gone",
+                   "ports": {"dev": 3001, "cdp": 9340}, "targets": [{"path": wt}], **flags}
+            shared = [{**port_claim(3001), **flags}, {**port_claim(9340, "cdp"), **flags},
+                      {**target_claim(wt), **flags}]
+            claims(self.s, runs=[run], shared=shared)
+            res = scan(self.s)
+            self.assertEqual(res["protected"], [])
+            self.assertEqual(sorted(candidate_pgids(res)), [200, 3743847])
+
     def test_a_claim_on_one_member_protects_the_whole_group(self):
         self.s.add(300, 1, 300, "npm run dev", ["npm run dev"], cwd=self.s.ora + "/code")
         self.s.add(301, 300, 300, "sh", ["sh", "-c", "next dev"], cwd=self.s.ora + "/code")

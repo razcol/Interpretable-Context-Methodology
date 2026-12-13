@@ -707,6 +707,146 @@ class MultiBaseAndLabelTests(ClaimSandbox):
         self.assertFalse(self.run_meta("ABC-1").exists())
 
 
+class ClaimGateTests(ClaimSandbox):
+    def gate(self, *extra, code=0):
+        return self.rc("list", "--data-root", str(self.data), "--fail-if-live", *extra, code=code)
+
+    def backdate(self, key, seconds, ws=WS):
+        f = self.claim_file(key, ws=ws)
+        record = json.loads(f.read_text())
+        record["touchedEpoch"] = time.time() - seconds
+        f.write_text(json.dumps(record))
+        return record
+
+    def test_gate_blocks_live_claim_exit_3(self):
+        owner = self.fake_owner()
+        self.claim("ABC-1", owner)
+        res = self.gate(code=3)
+        self.assertFalse(res["ok"])
+        self.assertTrue(res["gate"]["blocked"])
+        self.assertEqual(len(res["gate"]["holders"]), 1)
+        h = res["gate"]["holders"][0]
+        self.assertEqual((h["key"], h["ws"], h["state"], h["pid"]), ("ABC-1", WS, "live", owner.pid))
+        self.assertEqual(h["checkout"], str(self.code))
+        self.assertIsNone(h["reason"])
+        self.assertEqual(res["running"], 1)
+        run = res["runs"][0]
+        self.assertEqual((run["state"], run["pidAlive"], run["ageOnly"]), ("live", True, False))
+
+    def test_gate_passes_when_no_claims_exit_0(self):
+        res = self.gate()
+        self.assertTrue(res["ok"])
+        self.assertEqual((res["running"], res["runs"]), (0, []))
+        self.assertEqual(res["gate"], {"blocked": False, "holders": []})
+
+    def test_gate_blocks_age_stale_live_pid_and_respects_24h_cap(self):
+        owner = self.fake_owner()
+        self.claim("ABC-1", owner)
+        self.backdate("ABC-1", rc.STALE_AFTER + 60)
+        res = self.gate(code=3)
+        run = res["runs"][0]
+        self.assertEqual((run["state"], run["pidAlive"], run["ageOnly"]), ("stale", True, True))
+        self.assertTrue(res["gate"]["blocked"])
+        self.assertEqual(res["gate"]["holders"][0]["state"], "possibly-live")
+        self.assertIn(f"end --ws {WS} --key ABC-1 --force", res["error"])
+        self.backdate("ABC-1", rc.POSSIBLY_LIVE_MAX + 60)
+        res = self.gate()
+        self.assertEqual(res["gate"], {"blocked": False, "holders": []})
+
+    def test_gate_passes_dead_pid_exit_0(self):
+        owner = self.fake_owner()
+        self.claim("ABC-1", owner)
+        owner.kill()
+        owner.wait()
+        res = self.gate()
+        run = res["runs"][0]
+        self.assertEqual((run["state"], run["pidAlive"], run["ageOnly"]), ("stale", False, False))
+        self.assertEqual(res["gate"], {"blocked": False, "holders": []})
+
+    def test_gate_passes_missing_checkout_exit_0(self):
+        owner = self.fake_owner()
+        wt = self.tmp / "wt"
+        wt.mkdir()
+        self.claim("ABC-1", owner, WS, 0, "--checkout", str(wt))
+        wt.rmdir()
+        res = self.gate()
+        run = res["runs"][0]
+        self.assertEqual((run["state"], run["pidAlive"], run["ageOnly"]), ("stale", True, False))
+        self.assertEqual(res["gate"], {"blocked": False, "holders": []})
+
+    def test_gate_blocks_corrupt_claim_lock_exit_3(self):
+        bad = self.claim_file("BAD-1")
+        self.write(bad, "{not json")
+        res = self.gate(code=3)
+        h = res["gate"]["holders"][0]
+        self.assertTrue(res["gate"]["blocked"])
+        self.assertEqual((h["state"], h["key"], h["ws"]), ("unreadable", "BAD-1", WS))
+        self.write(bad, "[]")
+        res = self.gate(code=3)
+        self.assertEqual(res["gate"]["holders"][0]["state"], "unreadable")
+
+    def test_gate_rejects_unknown_and_invalid_ws_exit_2(self):
+        res = self.rc("list", "--data-root", str(self.data), "--ws", "no-such-ws", "--fail-if-live", code=2)
+        self.assertIn("unknown workspace", res["error"])
+        for bad in ("../bad", ""):
+            res = self.rc("list", "--data-root", str(self.data), "--ws", bad, "--fail-if-live", code=2)
+            self.assertIn("bad workspace name", res["error"])
+
+    def test_plain_list_unchanged_and_always_exits_0(self):
+        owner = self.fake_owner()
+        self.claim("ABC-1", owner)
+        self.write(self.claim_file("BAD-1"), "{not json")
+        res = self.rc("list", "--data-root", str(self.data))
+        self.assertTrue(res["ok"])
+        self.assertNotIn("gate", res)
+        self.assertEqual(set(res), {"ok", "dataRoot", "running", "runs", "shared"})
+        self.assertEqual(res["running"], 1)
+
+    def test_gate_defaults_all_workspaces_and_checkout_filter(self):
+        wt_a, wt_b, wt_unused = (self.tmp / n for n in ("wt_a", "wt_b", "wt_unused"))
+        for d in (wt_a, wt_b, wt_unused):
+            d.mkdir()
+        owner = self.fake_owner()
+        self.claim("ABC-1", owner, WS, 0, "--checkout", str(wt_a))
+        self.claim("1-2", owner, "figma-section-fields", 0, "--checkout", str(wt_b))
+        res = self.gate(code=3)
+        self.assertEqual(sorted(h["key"] for h in res["gate"]["holders"]), ["1-2", "ABC-1"])
+        res = self.gate("--ws", "figma-section-fields", code=3)
+        self.assertEqual([h["key"] for h in res["gate"]["holders"]], ["1-2"])
+        res = self.gate("--checkout", str(wt_a), code=3)
+        self.assertEqual([h["key"] for h in res["gate"]["holders"]], ["ABC-1"])
+        self.assertEqual(self.gate("--checkout", str(wt_unused))["gate"]["blocked"], False)
+        self.write(self.claim_file("BAD-1"), "{not json")
+        res = self.gate("--checkout", str(wt_unused), code=3)
+        self.assertEqual([h["key"] for h in res["gate"]["holders"]], ["BAD-1"])
+
+    def test_commit_revives_age_stale_live_pid_claim_only(self):
+        owner = self.fake_owner()
+        self.claim("ABC-1", owner)
+        self.backdate("ABC-1", rc.STALE_AFTER + 60)
+        run = self.rc("list", "--data-root", str(self.data))["runs"][0]
+        self.assertEqual((run["state"], run["ageOnly"]), ("stale", True))
+        self.rc("commit", "--ws", WS, "--key", "ABC-1")
+        run = self.rc("list", "--data-root", str(self.data))["runs"][0]
+        self.assertEqual((run["state"], run["ageOnly"]), ("live", False))
+        # a dead owner is not revived
+        dead = self.fake_owner()
+        self.claim("DEAD-1", dead)
+        before = self.backdate("DEAD-1", rc.STALE_AFTER + 60)["touchedEpoch"]
+        dead.kill()
+        dead.wait()
+        self.rc("commit", "--ws", WS, "--key", "DEAD-1")
+        self.assertEqual(json.loads(self.claim_file("DEAD-1").read_text())["touchedEpoch"], before)
+        # a gone checkout is not revived
+        wt = self.tmp / "wt"
+        wt.mkdir()
+        self.claim("GONE-1", owner, WS, 0, "--checkout", str(wt))
+        before = self.backdate("GONE-1", rc.STALE_AFTER + 60)["touchedEpoch"]
+        wt.rmdir()
+        self.rc("commit", "--ws", WS, "--key", "GONE-1")
+        self.assertEqual(json.loads(self.claim_file("GONE-1").read_text())["touchedEpoch"], before)
+
+
 class RepoTextTests(unittest.TestCase):
     def test_no_tracked_file_tells_a_run_to_write_a_run_lock(self):
         repo = HERE.parent.parent

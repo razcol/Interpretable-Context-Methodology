@@ -32,6 +32,7 @@ Force-push and amend run only when you type those words for that key. Amend mean
 - Never stash, reset, checkout over or delete changes that were in the tree before the run. If the root is dirty, the plan uses a worktree.
 - Never delete a branch or a worktree. Stage 07 leaves both in place.
 - Version refs `refs/ticket-execution/<RUN>/*` are private to the run. They are never pushed: no `git push --mirror`, no `git push origin 'refs/*'`, no push of any `refs/ticket-execution/` ref. Stage 07 or `stop` deletes them when the run ends. They are not branches; the rule "never delete a branch" does not cover them.
+- Merging an ai-system maintenance branch into `my-changes` runs the main checkout's `run_claim.py list --fail-if-live && git merge --ff-only <branch>`, never a worktree's `run_claim.py` (it reads the paired data worktree).
 - A bundle of tickets is one branch only when `plan.md` says so, and then one commit per key.
 
 ## Commit and PR

@@ -352,11 +352,18 @@ class Context:
         return not self.in_ai_system(cwd) and any(under_root(cwd, r) for r in self.roots)
 
 
+def claim_protects(entry):
+    """True for a live claim, or an age-stale claim whose owner PID is still alive."""
+    if not isinstance(entry, dict):
+        return False
+    return entry.get("state") == "live" or (entry.get("pidAlive") is True and entry.get("ageOnly") is True)
+
+
 def live_claims(claims):
-    """({port: kind} of live port claims, [work tree paths] of live target claims)."""
+    """({port: kind} of protected port claims, [work tree paths] of protected target claims)."""
     ports, targets = {}, []
     for run in claims.get("runs", []):
-        if isinstance(run, dict) and run.get("state") == "live":
+        if claim_protects(run):
             for kind, port in (run.get("ports") or {}).items():
                 if isinstance(port, int) and not isinstance(port, bool):
                     ports[port] = kind
@@ -364,7 +371,7 @@ def live_claims(claims):
                 if isinstance(tgt, dict) and isinstance(tgt.get("path"), str):
                     targets.append(os.path.realpath(tgt["path"]))
     for item in claims.get("shared", []):
-        if not isinstance(item, dict) or item.get("state") != "live":
+        if not claim_protects(item):
             continue
         if item.get("type") == "port" and isinstance(item.get("port"), int):
             ports[item["port"]] = item.get("kind") or "dev"
