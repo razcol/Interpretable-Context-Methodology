@@ -22,7 +22,7 @@ Hand you the work ready to review: the app running on the changed code, the exac
 | Repos | `<data-root>/workspaces/ticket-execution/repos.md` | The root's row, its "Notes", and its "Test logins" row | Test route, PR target, sign-in |
 | Repo rows | `../../shared/repo-rows.md` | "Columns", "Rules", "Base forms", "Test logins" | How to read the row, the PR skip |
 | Stage 03, 01 | `<runs>/<RUN>/03-plan/plan.md` "Questions", "Risks", any "conflict" line; `<runs>/<RUN>/01-intake/intake.md` | Lines that flag Jira text or comments against a ticket screenshot; every `kind: behaviour` question without `answered:` | Conflicts and behaviour defaults to surface in `handoff.md` |
-| Tool | `../../tools/evidence_html.py` | Header docstring (`--help`) | One self-contained `evidence.html`: Before (Baseline) from `03b-baseline/shots/` beside Annotated After from `05-verify/shots/` (top-level `row<N>__<W>x<H>` files only), one card per row and width, plus ticket attachments when present, collapsed |
+| Tool | `../../tools/evidence_html.py` | Header docstring (`--help`) | One self-contained `evidence.html`: Before (Baseline) from `03b-baseline/shots/` beside Annotated After from `05-verify/shots/` (explicit reviewer-image pairing: top-level `row<N>__<W>x<H>` files only, one per row and width; `raw/` twins and `__tight` files are never paired), one card per row and width, plus ticket attachments when present, collapsed |
 | Browser | `../../../../_core/skills/browser-cdp/SKILL.md` | "Which script to run", "Interaction steps" | The fresh request |
 | Sign-in | `../05-verify/references/verify-steps.md` | "Pages behind a login" | The one call for a page behind a login |
 

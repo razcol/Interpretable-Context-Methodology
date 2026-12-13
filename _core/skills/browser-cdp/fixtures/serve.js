@@ -18,6 +18,10 @@ http
       res.writeHead(200, { 'content-type': 'text/html' });
       return res.end(fs.readFileSync(path.join(dir, 'index.html'), 'utf8').replace('Fixture Page', 'Fixture Page v2').replace('#2563eb', '#dc2626'));
     }
+    if (u.pathname === '/framing') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      return res.end(fs.readFileSync(path.join(dir, 'framing.html')));
+    }
     res.writeHead(404, { 'content-type': 'text/plain' });
     res.end('not found');
   })

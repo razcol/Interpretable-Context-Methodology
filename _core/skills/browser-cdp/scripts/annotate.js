@@ -16,8 +16,15 @@
 //   element capture    -> pixels relative to the top-left of the captured element (overlay clipped to the element)
 // Selectors are always resolved against the whole document, so inside an element capture they only draw where
 // they intersect the captured element. Badges and labels sit on outer corners and are clamped inside the frame.
+//
+// Context framing (opt-in, see computeContextClip and captureFramed below): the reviewer image is a clip of the page around the target
+// (--context auto|N, --context-rect), the overlay is drawn in off-target mode (no drawn pixel inside the target rect rounded outward
+// by 1 px; tiny or crowded targets get margin ticks plus an outward label), and a tight unannotated twin can be written next to it.
+// Coordinates you pass keep the element-relative origin of a tight --selector capture. Without these options nothing here runs.
 import fs from 'node:fs';
-import { CliError, EXIT } from './lib.js';
+import path from 'node:path';
+import { CliError, EXIT, ensureDir, fileInfo } from './lib.js';
+import { probeDomContent, checkBlank } from './blank.js';
 
 export const OVERLAY_ID = '__bcdp-overlay';
 
@@ -129,6 +136,275 @@ export function loadAnnotations(args) {
   return [];
 }
 
+// ---------------------------------------------------------------- framing options (screenshot.js, shots.js, interact.js)
+
+export const CONTEXT_MIN_DEFAULT = 32;
+export const CONTEXT_MAX_DEFAULT = 160;
+const intText = (v) => (typeof v === 'string' && /^-?\d+$/.test(v.trim()) ? Number(v) : v);
+
+function checkInt(v, lo, hi, where, name) {
+  const n = intText(v);
+  if (!Number.isInteger(n) || n < lo || n > hi) throw usage(`${where}: "${name}" must be an integer from ${lo} to ${hi}`);
+  return n;
+}
+
+/** "auto" or an integer 1..600. CLI values arrive as strings. */
+export function parseContext(v, where = '--context') {
+  if (v === 'auto') return 'auto';
+  return checkInt(v, 1, 600, where, 'context');
+}
+
+export function checkRect(r, where) {
+  if (!isObj(r) || !['x', 'y', 'width', 'height'].every((k) => isNum(r[k])) || Object.keys(r).some((k) => !['x', 'y', 'width', 'height'].includes(k)) || r.x < 0 || r.y < 0 || r.width <= 0 || r.height <= 0) {
+    throw usage(`${where}: must be {x, y, width, height} with x >= 0, y >= 0, width > 0, height > 0`);
+  }
+  return { x: r.x, y: r.y, width: r.width, height: r.height };
+}
+
+/** "x,y,w,h" (document pixels) from --context-rect. */
+export function parseRectText(text, where = '--context-rect') {
+  const parts = String(text).split(',').map((p) => p.trim());
+  const nums = parts.map((p) => (p === '' ? NaN : Number(p)));
+  if (parts.length !== 4 || nums.some((n) => !Number.isFinite(n))) throw usage(`${where} must be four numbers x,y,w,h`);
+  return checkRect({ x: nums[0], y: nums[1], width: nums[2], height: nums[3] }, where);
+}
+
+/**
+ * Validate the framing keys of one object (a --shots entry, an interact.js step, or the CLI flags in camelCase).
+ * `defaults` carries the CLI-level context / contextMin / contextMax. Returns only the keys that are set; {} means the pre-W8 code path.
+ */
+export function validateFraming(o, where, { defaults = {}, hasSelector = o.selector !== undefined, fullPage = Boolean(o.fullPage) } = {}) {
+  const out = {};
+  if (o.context !== undefined) {
+    if (!hasSelector) throw usage(`${where}: "context" needs a selector`);
+    if (fullPage) throw usage(`${where}: "context" cannot be combined with fullPage`);
+    if (o.contextRect !== undefined) throw usage(`${where}: use either "context" or "contextRect", not both`);
+    out.context = parseContext(o.context, `${where}: "context"`);
+  }
+  if (o.contextRect !== undefined) {
+    if (fullPage) throw usage(`${where}: "contextRect" cannot be combined with fullPage`);
+    out.contextRect = checkRect(o.contextRect, `${where}: "contextRect"`);
+  }
+  const effective = out.context !== undefined ? out.context : o.contextRect === undefined && hasSelector && !fullPage ? defaults.context : undefined;
+  if (o.contextMin !== undefined || o.contextMax !== undefined) {
+    if (effective === undefined && defaults.context === undefined) throw usage(`${where}: "contextMin" and "contextMax" need "context"`);
+  }
+  if (o.contextMin !== undefined) out.contextMin = checkInt(o.contextMin, 28, 400, where, 'contextMin');
+  const min = out.contextMin !== undefined ? out.contextMin : defaults.contextMin !== undefined ? defaults.contextMin : CONTEXT_MIN_DEFAULT;
+  if (o.contextMax !== undefined) out.contextMax = checkInt(o.contextMax, min, 600, where, 'contextMax');
+  else if (effective !== undefined && defaults.contextMax !== undefined && defaults.contextMax < min) throw usage(`${where}: contextMax ${defaults.contextMax} is below contextMin ${min}`);
+  if (o.twinOut !== undefined) {
+    if (typeof o.twinOut !== 'string' || o.twinOut.trim() === '') throw usage(`${where}: "twinOut" must be a non-empty string`);
+    out.twinOut = o.twinOut;
+  }
+  if (effective !== undefined && out.context === undefined) out.context = effective;
+  if (out.context !== undefined) {
+    if (out.contextMin === undefined && defaults.contextMin !== undefined) out.contextMin = defaults.contextMin;
+    if (out.contextMax === undefined && defaults.contextMax !== undefined) out.contextMax = defaults.contextMax;
+  }
+  return out;
+}
+
+/** Framing flags of screenshot.js (--context, --context-min, --context-max, --context-rect, --twin-out). {} when none is given. */
+export function framingFromArgs(args, { shotsMode = false } = {}) {
+  const has = ['context', 'contextMin', 'contextMax', 'contextRect', 'twinOut'].some((k) => args[k] !== undefined);
+  if (!has) return {};
+  if (args.contextRect !== undefined) {
+    if (shotsMode) throw usage('--context-rect cannot be used with --shots; set "contextRect" on each shot');
+    if (args.context !== undefined) throw usage('Use either --context or --context-rect, not both');
+    if (args.fullPage) throw usage('--context-rect cannot be combined with --full-page');
+  }
+  const out = {};
+  if (args.context !== undefined) {
+    out.context = parseContext(args.context);
+    if (!shotsMode && args.fullPage) throw usage('--context cannot be combined with --full-page');
+    if (!shotsMode && !args.selector) throw usage('--context needs --selector');
+  }
+  if (args.contextMin !== undefined) {
+    if (!shotsMode && args.context === undefined) throw usage('--context-min needs --context');
+    out.contextMin = checkInt(args.contextMin, 28, 400, '--context-min', 'context-min');
+  }
+  if (args.contextMax !== undefined) {
+    if (!shotsMode && args.context === undefined) throw usage('--context-max needs --context');
+    const min = out.contextMin !== undefined ? out.contextMin : CONTEXT_MIN_DEFAULT;
+    out.contextMax = checkInt(args.contextMax, min, 600, '--context-max', 'context-max');
+  }
+  if (args.contextRect !== undefined) out.contextRect = parseRectText(args.contextRect);
+  if (args.twinOut !== undefined) {
+    if (typeof args.twinOut !== 'string' || args.twinOut.trim() === '') throw usage('--twin-out must be a directory path');
+    out.twinOut = args.twinOut;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- context clip
+
+// Runs in the page. Returns the document-pixel clip around the target, the target rect, per-side margins and clamp flags.
+function contextClipInPage(el, o) {
+  const de = document.documentElement;
+  const docW = Math.max(de.scrollWidth, document.body ? document.body.scrollWidth : 0, window.innerWidth);
+  const docH = Math.max(de.scrollHeight, document.body ? document.body.scrollHeight : 0, window.innerHeight);
+  const sx = window.scrollX;
+  const sy = window.scrollY;
+  let tx = 0;
+  let ty = 0;
+  let tw = 0;
+  let th = 0;
+  if (el) {
+    const t = el.getBoundingClientRect();
+    tx = t.left + sx;
+    ty = t.top + sy;
+    tw = t.width;
+    th = t.height;
+  }
+  const clampN = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  let x0;
+  let y0;
+  let x1;
+  let y1;
+  let source;
+  if (o.contextRect) {
+    const r = o.contextRect;
+    source = 'rect';
+    x0 = Math.floor(r.x);
+    y0 = Math.floor(r.y);
+    x1 = Math.ceil(r.x + r.width);
+    y1 = Math.ceil(r.y + r.height);
+  } else if (o.context !== 'auto') {
+    const n = Number(o.context);
+    source = 'fixed';
+    x0 = Math.floor(tx - n);
+    y0 = Math.floor(ty - n);
+    x1 = Math.ceil(tx + tw + n);
+    y1 = Math.ceil(ty + th + n);
+  } else {
+    source = 'auto';
+    const minM = o.contextMin ?? 32;
+    const maxM = o.contextMax ?? 160;
+    const SEMANTIC = 'section, article, header, footer, main, aside, form, nav, li, tr, [role="region"], [role="dialog"]';
+    let parent = null;
+    for (let p = el.parentElement; p && p !== document.body && p !== de; p = p.parentElement) {
+      const disp = getComputedStyle(p).display;
+      if (disp === 'inline' || disp === 'contents') continue;
+      const pr = p.getBoundingClientRect();
+      const exceedW = pr.width - tw;
+      const exceedH = pr.height - th;
+      const larger = exceedW > 0.5 || exceedH > 0.5;
+      if (!larger) continue;
+      if (p.matches(SEMANTIC) || exceedW >= minM || exceedH >= minM) {
+        parent = pr;
+        break;
+      }
+    }
+    let dL = minM;
+    let dR = minM;
+    let dT = minM;
+    let dB = minM;
+    if (parent) {
+      dL = clampN(tx - (parent.left + sx), minM, maxM);
+      dR = clampN(parent.right + sx - (tx + tw), minM, maxM);
+      dT = clampN(ty - (parent.top + sy), minM, maxM);
+      dB = clampN(parent.bottom + sy - (ty + th), minM, maxM);
+    }
+    x0 = Math.floor(tx - dL);
+    y0 = Math.floor(ty - dT);
+    x1 = Math.ceil(tx + tw + dR);
+    y1 = Math.ceil(ty + th + dB);
+  }
+  const clamped = { top: y0 < 0, right: x1 > docW, bottom: y1 > docH, left: x0 < 0 };
+  const cx0 = Math.max(0, Math.min(docW - 1, x0));
+  const cy0 = Math.max(0, Math.min(docH - 1, y0));
+  const cx1 = Math.max(cx0 + 1, Math.min(docW, x1));
+  const cy1 = Math.max(cy0 + 1, Math.min(docH, y1));
+  const round = (v) => Math.round(v * 10) / 10;
+  return {
+    clip: { x: cx0, y: cy0, width: cx1 - cx0, height: cy1 - cy0 },
+    target: el ? { x: round(tx), y: round(ty), width: round(tw), height: round(th) } : null,
+    margins: el ? { top: round(ty - cy0), right: round(cx1 - (tx + tw)), bottom: round(cy1 - (ty + th)), left: round(tx - cx0) } : null,
+    clamped,
+    source,
+  };
+}
+
+/**
+ * Document-pixel clip for the reviewer image. opts: { context: 'auto'|N, contextMin, contextMax, contextRect }.
+ * contextRect wins and is replayed as given (rounded outward to whole pixels, clamped to the document).
+ */
+export async function computeContextClip(page, targetHandle, opts) {
+  return page.evaluate(contextClipInPage, targetHandle || null, {
+    context: opts.context,
+    contextMin: opts.contextMin,
+    contextMax: opts.contextMax,
+    contextRect: opts.contextRect || null,
+  });
+}
+
+/** Rebase a full-page DOM probe onto a clip, so the blank check of a --context-rect without --selector looks at the clip area. */
+function rebaseProbe(dom, clip) {
+  const rects = [];
+  for (const r of dom.contentRects) {
+    const x0 = Math.max(0, r.x - clip.x);
+    const y0 = Math.max(0, r.y - clip.y);
+    const x1 = Math.min(clip.width, r.x + r.width - clip.x);
+    const y1 = Math.min(clip.height, r.y + r.height - clip.y);
+    if (x1 - x0 >= 1 && y1 - y0 >= 1) rects.push({ x: x0, y: y0, width: x1 - x0, height: y1 - y0 });
+  }
+  return { ...dom, hasContent: rects.length > 0, contentRectCount: rects.length, contentRects: rects, targetRect: { x: clip.x, y: clip.y, width: clip.width, height: clip.height } };
+}
+
+const pngSizeOf = (file) => {
+  const b = fs.readFileSync(file);
+  return { width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
+};
+
+/**
+ * One capture with framing and/or a twin (the W8 loop shared by screenshot.js and interact.js). `el` is the resolved target or null.
+ * shot: { annotations, allowBlank?, fullPage?, context?, contextMin?, contextMax?, contextRect? }.
+ * Order: settle scroll, tight unannotated capture + blank check (never on the context crop), write the twin, compute the clip,
+ * then the reviewer image (clip + overlay in off-target mode). Returns { blank: true, rawBuf, check } (nothing written for `file`)
+ * or { blank: false, applied, capture?, twin? }.
+ */
+export async function captureFramed(page, el, shot, file, twinFile) {
+  const withNotes = shot.annotations.length > 0;
+  const hasFraming = Boolean(shot.context || shot.contextRect);
+  const fullPage = Boolean(shot.fullPage);
+  if (el && (withNotes || hasFraming)) {
+    await el.evaluate((e) => e.scrollIntoView({ block: 'center', inline: 'center' }));
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  }
+  let ctx = null;
+  if (hasFraming && !el) ctx = await computeContextClip(page, null, shot);
+  const tight = async () => Buffer.from(await (el ? el.screenshot() : ctx ? page.screenshot({ clip: ctx.clip, captureBeyondViewport: true }) : page.screenshot({ fullPage })));
+  let rawBuf = null;
+  if (!shot.allowBlank) {
+    let dom;
+    if (el) dom = await probeDomContent(page, el, { fullPage: false });
+    else if (ctx) dom = rebaseProbe(await probeDomContent(page, null, { fullPage: true }), ctx.clip);
+    else dom = await probeDomContent(page, null, { fullPage });
+    rawBuf = await tight();
+    const check = checkBlank(rawBuf, dom);
+    if (check.blank) {
+      fs.rmSync(file, { force: true });
+      return { blank: true, rawBuf, check };
+    }
+  } else if (twinFile) {
+    rawBuf = await tight();
+  }
+  let twin;
+  if (twinFile) {
+    ensureDir(path.dirname(twinFile));
+    fs.writeFileSync(twinFile, rawBuf);
+    twin = { ...fileInfo(twinFile), image: pngSizeOf(twinFile) };
+  }
+  if (!hasFraming) {
+    const r = await withAnnotations(page, shot.annotations, el ? { target: el } : { fullPage }, () => (el ? el.screenshot({ path: file }) : page.screenshot({ path: file, fullPage })));
+    return { blank: false, applied: r.annotations, twin };
+  }
+  if (!ctx) ctx = await computeContextClip(page, el, shot);
+  const r = await withAnnotations(page, shot.annotations, { target: el, contextClip: ctx.clip, offTarget: true }, () => page.screenshot({ path: file, clip: ctx.clip, captureBeyondViewport: true }));
+  return { blank: false, applied: r.annotations, capture: ctx, twin };
+}
+
 /** Remove the overlay if present. Safe to call at any time. */
 export async function removeOverlay(page) {
   await page.evaluate((id) => {
@@ -137,12 +413,13 @@ export async function removeOverlay(page) {
 }
 
 /**
- * Draw the overlay. The frame is 'element' when `target` (an ElementHandle) is given, 'document' for fullPage,
- * otherwise 'viewport'. Returns the per-annotation results array.
+ * Draw the overlay. The frame is 'clip' when `contextClip` is given (document pixels, off-target drawing rules when `offTarget`),
+ * 'element' when `target` (an ElementHandle) is given, 'document' for fullPage, otherwise 'viewport'.
+ * Returns the per-annotation results array.
  */
-export async function applyAnnotations(page, annotations, { fullPage = false, target = null } = {}) {
-  const frame = target ? 'element' : fullPage ? 'document' : 'viewport';
-  return page.evaluate(drawOverlay, annotations, frame, OVERLAY_ID, target);
+export async function applyAnnotations(page, annotations, { fullPage = false, target = null, contextClip = null, offTarget = false } = {}) {
+  const frame = contextClip ? 'clip' : target ? 'element' : fullPage ? 'document' : 'viewport';
+  return page.evaluate(drawOverlay, annotations, frame, OVERLAY_ID, target, contextClip ? { clip: contextClip, offTarget } : null);
 }
 
 /**
@@ -150,11 +427,11 @@ export async function applyAnnotations(page, annotations, { fullPage = false, ta
  * Returns { value, annotations } where annotations is the results array, or undefined when none were requested
  * (the page is then not touched at all).
  */
-export async function withAnnotations(page, annotations, { fullPage = false, target = null } = {}, capture) {
+export async function withAnnotations(page, annotations, { fullPage = false, target = null, contextClip = null, offTarget = false } = {}, capture) {
   if (!annotations || annotations.length === 0) return { value: await capture(), annotations: undefined };
   let results;
   try {
-    results = await applyAnnotations(page, annotations, { fullPage, target });
+    results = await applyAnnotations(page, annotations, { fullPage, target, contextClip, offTarget });
     const value = await capture();
     return { value, annotations: results };
   } finally {
@@ -163,7 +440,7 @@ export async function withAnnotations(page, annotations, { fullPage = false, tar
 }
 
 // Runs inside the page. Must be self-contained (no outer references).
-function drawOverlay(annotations, frameKind, overlayId, target) {
+function drawOverlay(annotations, frameKind, overlayId, target, framing) {
   const NS = 'http://www.w3.org/2000/svg';
   const DEFAULT = '#ff2d55';
   const FONT = '600 12px/1 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
@@ -179,7 +456,17 @@ function drawOverlay(annotations, frameKind, overlayId, target) {
   let W;
   let H;
   let toLocal;
-  if (frameKind === 'viewport') {
+  let shift = null; // clip frame: element-relative user coordinates -> frame coordinates
+  if (frameKind === 'clip') {
+    origin = { x: framing.clip.x, y: framing.clip.y };
+    W = framing.clip.width;
+    H = framing.clip.height;
+    toLocal = (r) => ({ x: r.left + sx - origin.x, y: r.top + sy - origin.y, width: r.width, height: r.height });
+    if (target) {
+      const t = target.getBoundingClientRect();
+      shift = { x: t.left + sx - origin.x, y: t.top + sy - origin.y };
+    }
+  } else if (frameKind === 'viewport') {
     W = window.innerWidth;
     H = window.innerHeight;
     toLocal = (r) => ({ x: r.left, y: r.top, width: r.width, height: r.height });
@@ -236,7 +523,8 @@ function drawOverlay(annotations, frameKind, overlayId, target) {
   const round = (v) => Math.round(v * 10) / 10;
   const rr = (r) => ({ x: round(r.x), y: round(r.y), width: round(r.width), height: round(r.height) });
 
-  const el = (name, attrs, parent = svg) => {
+  const host = { cur: svg }; // off-target mode draws each annotation into its own <g>
+  const el = (name, attrs, parent = host.cur) => {
     const n = document.createElementNS(NS, name);
     for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
     parent.appendChild(n);
@@ -304,12 +592,292 @@ function drawOverlay(annotations, frameKind, overlayId, target) {
   };
   const center = (r) => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
 
+
+  // ---------------------------------------------------------------- off-target mode (context framing)
+  // Hard invariant: no drawn pixel inside the target rect rounded outward by 1 px (the keep-out). Strokes keep a 4 px centerline gap,
+  // so the inner stroke edge is at least 3 px outside it. Tiny targets (< 28 px) and targets with a glyph or element within 6 px get
+  // margin ticks plus an outward label (form "callout"); labels sit outside the box in the first of top, bottom, left, right that fits.
+  const off = frameKind === 'clip';
+  const SAFE_GAP = 4;
+  const GAP = 4;
+  const TICK = 4;
+  const LEADER = 5;
+  const kos = [];
+  const shiftRect = (r) => (shift ? { x: r.x + shift.x, y: r.y + shift.y, width: r.width, height: r.height } : { x: r.x, y: r.y, width: r.width, height: r.height });
+  const shiftPt = (p) => (shift ? { x: p.x + shift.x, y: p.y + shift.y } : { x: p.x, y: p.y });
+  const unshift = (r) => (shift ? { x: r.x - shift.x, y: r.y - shift.y, width: r.width, height: r.height } : r);
+  const koOf = (r) => ({ x0: Math.floor(r.x) - 1, y0: Math.floor(r.y) - 1, x1: Math.ceil(r.x + r.width) + 1, y1: Math.ceil(r.y + r.height) + 1 });
+  const hitKo = (r, k) => r.x < k.x1 && r.x + r.width > k.x0 && r.y < k.y1 && r.y + r.height > k.y0;
+  const containsRect = (k, r) => k.x0 <= r.x && k.y0 <= r.y && k.x1 >= r.x + r.width && k.y1 >= r.y + r.height;
+  const insideFrame = (r) => r.x >= MARGIN && r.y >= MARGIN && r.x + r.width <= W - MARGIN && r.y + r.height <= H - MARGIN;
+  const inFrame0 = (r) => r.x >= 0 && r.y >= 0 && r.x + r.width <= W && r.y + r.height <= H;
+  const rectGap = (a, b) => Math.hypot(Math.max(0, a.x - (b.x + b.width), b.x - (a.x + a.width)), Math.max(0, a.y - (b.y + b.height), b.y - (a.y + a.height)));
+  const overlapArea = (a, b) => Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+
+  const targetOf = (v) => {
+    if (typeof v === 'string') {
+      const f = find(v);
+      return f.rect ? f.rect : null;
+    }
+    return v && v.width !== undefined ? shiftRect(v) : null;
+  };
+  if (off) {
+    for (const a of annotations) {
+      const list = a.type === 'box' ? [a.selector !== undefined ? a.selector : a.rect] : a.type === 'badge' ? [a.selector] : [a.to, a.from];
+      for (const v of list) {
+        const r = v === undefined ? null : targetOf(v);
+        if (r) kos.push(koOf(r));
+      }
+    }
+  }
+  // Rects of text and leaf elements near the target (frame pixels), excluding the target itself and anything overlapping it.
+  const neighborsOf = (node, rect) => {
+    const out = [];
+    let scope = node.parentElement;
+    if (scope && scope.parentElement && scope.parentElement !== document.body && scope.parentElement !== de) scope = scope.parentElement;
+    if (!scope) return out;
+    const keep = (fr) => fr.width > 0 && fr.height > 0 && overlapArea(fr, rect) < 0.01 && rectGap(fr, rect) < 80;
+    const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+    let count = 0;
+    for (let t = walker.nextNode(); t && count < 400; t = walker.nextNode(), count++) {
+      if (!t.nodeValue || !t.nodeValue.trim() || node.contains(t)) continue;
+      const range = document.createRange();
+      range.selectNodeContents(t);
+      for (const cr of range.getClientRects()) {
+        const fr = toLocal(cr);
+        if (keep(fr)) out.push(fr);
+      }
+    }
+    const media = 'img, svg, canvas, video, input, button, select, textarea';
+    let seen = 0;
+    for (const e of scope.querySelectorAll('*')) {
+      if (seen++ > 400) break;
+      if (e === node || node.contains(e) || e.contains(node)) continue;
+      if (!e.matches(media) && e.children.length > 0) continue;
+      if (e.tagName.toLowerCase() !== 'svg' && e.closest('svg')) continue;
+      const cs = getComputedStyle(e);
+      if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+      const fr = toLocal(e.getBoundingClientRect());
+      if (keep(fr)) out.push(fr);
+    }
+    return out;
+  };
+
+  const pillSize = (text, minWidth = 0) => ({ w: Math.max(minWidth, Math.ceil(measure(String(text))) + 12), h: 20 });
+  // A badge and/or label drawn side by side. items: [{ text, min }]. Returns null when there is nothing to draw.
+  const makeGroup = (items) => {
+    const parts = items.filter((i) => i.text !== undefined).map((i) => ({ ...i, ...pillSize(i.text, i.min || 0) }));
+    if (!parts.length) return null;
+    return { parts, w: parts.reduce((n, p) => n + p.w, 0) + 4 * (parts.length - 1), h: 20 };
+  };
+  const drawGroup = (group, x, y, color) => {
+    let px = x;
+    for (const p of group.parts) {
+      pill(p.text, px, y, color, p.min || 0);
+      px += p.w + 4;
+    }
+  };
+  // First of top, bottom, left, right where the group sits outside `outer` ({x0,y0,x1,y1}) inside the frame and clear of `blocked`.
+  const placeGroup = (group, outer, ax, ay, blocked) => {
+    for (const side of ['top', 'bottom', 'left', 'right']) {
+      let x;
+      let y;
+      if (side === 'top' || side === 'bottom') {
+        x = clamp(ax, MARGIN, W - group.w - MARGIN);
+        y = side === 'top' ? outer.y0 - group.h - GAP : outer.y1 + GAP;
+      } else {
+        y = clamp(ay, MARGIN, H - group.h - MARGIN);
+        x = side === 'left' ? outer.x0 - group.w - GAP : outer.x1 + GAP;
+      }
+      const r = { x, y, width: group.w, height: group.h };
+      if (insideFrame(r) && !blocked(r)) return { side, x, y, rect: r };
+    }
+    return null;
+  };
+
+  const drawOff = (a, res, color) => {
+    const g = document.createElementNS(NS, 'g');
+    svg.appendChild(g);
+    host.cur = g;
+    const abort = (reason, rect) => {
+      g.remove();
+      return Object.assign(res, { applied: false, ...(rect ? { rect: rr(unshift(rect)) } : {}), reason });
+    };
+    try {
+      if (a.type === 'arrow') return offArrow(a, res, color, g, abort);
+      let rect;
+      let node = null;
+      let anchorPoint = null;
+      if (a.selector !== undefined) {
+        res.selector = a.selector;
+        const f = find(a.selector);
+        if (f.error) return abort(f.error);
+        rect = f.rect;
+        node = document.querySelector(a.selector);
+      } else if (a.type === 'box') {
+        rect = shiftRect(a.rect);
+      } else {
+        anchorPoint = shiftPt({ x: a.x, y: a.y });
+        if (anchorPoint.x < 0 || anchorPoint.y < 0 || anchorPoint.x > W || anchorPoint.y > H) return abort('outside the capture area');
+        rect = { x: anchorPoint.x, y: anchorPoint.y, width: 0, height: 0 };
+      }
+      if (!anchorPoint && !intersects(rect)) return abort('outside the capture area', rect);
+      const ko = koOf(rect);
+      const avoid = [ko, ...kos.filter((k) => !containsRect(k, rect))];
+      const nbs = node ? neighborsOf(node, rect) : [];
+      const blockedBy = (r, pad = 0) => avoid.some((k) => hitKo(r, k)) || nbs.some((n) => r.x < n.x + n.width + pad && r.x + r.width > n.x - pad && r.y < n.y + n.height + pad && r.y + r.height > n.y - pad);
+      if (a.type === 'badge') {
+        const group = makeGroup([{ text: a.text, min: 2 * R }]);
+        const pos = a.position || 'top-left';
+        const slot = placeGroup(group, ko, pos.endsWith('right') ? ko.x1 - group.w : ko.x0, pos.startsWith('bottom') ? ko.y1 - group.h : ko.y0, (r) => blockedBy(r));
+        if (!slot) return abort('insufficient margin for off-target label', rect);
+        drawGroup(group, slot.x, slot.y, color);
+        res.applied = true;
+        res.rect = rr(unshift(slot.rect));
+        return res;
+      }
+      // box
+      const group = makeGroup([{ text: a.badge, min: 2 * R }, { text: a.label }]);
+      const tiny = rect.width < 28 || rect.height < 28;
+      const adjacent = nbs.some((n) => rectGap(n, rect) < 6);
+      let form = null;
+      if (!tiny && !adjacent) {
+        const pad = Math.max(SAFE_GAP, a.padding === undefined ? SAFE_GAP : a.padding);
+        const sw = pad >= 5 ? 3 : 2;
+        const h = sw / 2;
+        const x0 = Math.max(ko.x0 - pad, h);
+        const y0 = Math.max(ko.y0 - pad, h);
+        const x1 = Math.min(ko.x1 + pad, W - h);
+        const y1 = Math.min(ko.y1 + pad, H - h);
+        const clear = x0 + h <= ko.x0 - 3 && y0 + h <= ko.y0 - 3 && x1 - h >= ko.x1 + 3 && y1 - h >= ko.y1 + 3;
+        const bands = [
+          { x: x0 - h, y: y0 - h, width: x1 - x0 + sw, height: sw },
+          { x: x0 - h, y: y1 - h, width: x1 - x0 + sw, height: sw },
+          { x: x0 - h, y: y0 - h, width: sw, height: y1 - y0 + sw },
+          { x: x1 - h, y: y0 - h, width: sw, height: y1 - y0 + sw },
+        ];
+        if (clear && !bands.some((b) => avoid.some((k) => k !== ko && hitKo(b, k)))) {
+          el('rect', { x: x0, y: y0, width: x1 - x0, height: y1 - y0, fill: 'none', stroke: color, 'stroke-width': sw, rx: 2 });
+          if (group) {
+            const slot = placeGroup(group, { x0: x0 - h, y0: y0 - h, x1: x1 + h, y1: y1 + h }, x0 - h, y0 - h, (r) => blockedBy(r));
+            if (!slot) return abort('insufficient margin for off-target label', rect);
+            drawGroup(group, slot.x, slot.y, color);
+          }
+          form = 'box';
+        }
+      }
+      if (!form) {
+        for (const side of ['top', 'bottom', 'left', 'right']) {
+          const horizontal = side === 'top' || side === 'bottom';
+          const dir = side === 'top' || side === 'left' ? -1 : 1;
+          const lo = (horizontal ? rect.x : rect.y) + ((horizontal ? rect.width : rect.height) >= 6 ? 1 : 0);
+          const hi = (horizontal ? rect.x + rect.width : rect.y + rect.height) - ((horizontal ? rect.width : rect.height) >= 6 ? 1 : 0);
+          const mid = (lo + hi) / 2;
+          const edge = horizontal ? (dir < 0 ? ko.y0 : ko.y1) + dir * SAFE_GAP : (dir < 0 ? ko.x0 : ko.x1) + dir * SAFE_GAP;
+          const pts = horizontal ? [[lo, edge + dir * TICK], [lo, edge], [hi, edge], [hi, edge + dir * TICK]] : [[edge + dir * TICK, lo], [edge, lo], [edge, hi], [edge + dir * TICK, hi]];
+          const bracket = horizontal
+            ? { x: lo - 1, y: Math.min(edge, edge + dir * TICK) - 1, width: hi - lo + 2, height: TICK + 2 }
+            : { x: Math.min(edge, edge + dir * TICK) - 1, y: lo - 1, width: TICK + 2, height: hi - lo + 2 };
+          const stem = horizontal
+            ? { x: mid - 1, y: dir < 0 ? edge - LEADER : edge, width: 2, height: LEADER }
+            : { x: dir < 0 ? edge - LEADER : edge, y: mid - 1, width: LEADER, height: 2 };
+          let gr = null;
+          if (group) {
+            gr = horizontal
+              ? { x: clamp(mid - group.w / 2, MARGIN, W - group.w - MARGIN), y: dir < 0 ? edge - LEADER - group.h : edge + LEADER, width: group.w, height: group.h }
+              : { x: dir < 0 ? edge - LEADER - group.w : edge + LEADER, y: clamp(mid - group.h / 2, MARGIN, H - group.h - MARGIN), width: group.w, height: group.h };
+          }
+          const shapes = gr ? [bracket, stem, gr] : [bracket];
+          if (!shapes.slice(0, 2).every(inFrame0) || (gr && !insideFrame(gr)) || shapes.some((r) => blockedBy(r, 1))) continue;
+          el('path', { d: `M${pts.map((q) => q.join(' ')).join(' L')}`, fill: 'none', stroke: color, 'stroke-width': 2, 'stroke-linejoin': 'miter' });
+          if (gr) {
+            if (hi - lo >= 16) el('line', horizontal ? { x1: mid, y1: edge, x2: mid, y2: edge + dir * LEADER, stroke: color, 'stroke-width': 2 } : { x1: edge, y1: mid, x2: edge + dir * LEADER, y2: mid, stroke: color, 'stroke-width': 2 }); // a short bracket needs no stem
+            drawGroup(group, gr.x, gr.y, color);
+          }
+          form = 'callout';
+          break;
+        }
+        if (!form) return abort('insufficient margin for off-target callout', rect);
+      }
+      res.applied = true;
+      res.form = form;
+      res.rect = rr(unshift(rect));
+      return res;
+    } finally {
+      host.cur = svg;
+    }
+  };
+
+  const offArrow = (a, res, color, g, abort) => {
+    const resolve = (v) => {
+      if (typeof v === 'string') {
+        const f = find(v);
+        return f.error ? { error: f.error } : { rect: f.rect };
+      }
+      return { point: shiftPt(v) };
+    };
+    const to = resolve(a.to);
+    const from = a.from === undefined ? { auto: true } : resolve(a.from);
+    const selector = typeof a.to === 'string' ? a.to : typeof a.from === 'string' ? a.from : undefined;
+    if (selector !== undefined) res.selector = selector;
+    const err = to.error || from.error;
+    if (err) return abort(err);
+    const toC = to.rect ? center(to.rect) : to.point;
+    let fromC;
+    if (from.auto) {
+      fromC = { x: toC.x - 90 >= 40 ? toC.x - 90 : toC.x + 90, y: toC.y - 90 >= 40 ? toC.y - 90 : toC.y + 90 };
+      fromC = { x: clamp(fromC.x, 0, W), y: clamp(fromC.y, 0, H) };
+    } else {
+      fromC = from.rect ? center(from.rect) : from.point;
+    }
+    const grown = (r, d) => {
+      const k = koOf(r);
+      return { x: k.x0 - d, y: k.y0 - d, width: k.x1 - k.x0 + 2 * d, height: k.y1 - k.y0 + 2 * d };
+    };
+    const avoid = [...(to.rect ? [koOf(to.rect)] : []), ...kos.filter((k) => !(to.rect && containsRect(k, to.rect)))];
+    const hitsAny = (pts) => pts.some((p) => avoid.some((k) => p.x > k.x0 - 0.5 && p.x < k.x1 + 0.5 && p.y > k.y0 - 0.5 && p.y < k.y1 + 0.5));
+    for (const d of [SAFE_GAP, SAFE_GAP + 4, SAFE_GAP + 8]) {
+      const end = to.rect ? edgePoint(grown(to.rect, d), fromC) : toC;
+      const start = from.rect ? edgePoint(grown(from.rect, SAFE_GAP), toC) : fromC;
+      const len = Math.hypot(end.x - start.x, end.y - start.y);
+      if (len < 1) return abort('arrow start and end coincide');
+      const ux = (end.x - start.x) / len;
+      const uy = (end.y - start.y) / len;
+      const head = Math.min(14, len * 0.6);
+      const bx = end.x - ux * head;
+      const by = end.y - uy * head;
+      const wing1 = { x: bx - uy * head * 0.5, y: by + ux * head * 0.5 };
+      const wing2 = { x: bx + uy * head * 0.5, y: by - ux * head * 0.5 };
+      const samples = [];
+      for (let t = 0; t <= len; t += 1) samples.push({ x: start.x + ux * t, y: start.y + uy * t });
+      for (const [p, q] of [[end, wing1], [end, wing2], [wing1, wing2]]) for (let t = 0; t <= 1; t += 0.1) samples.push({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
+      if (hitsAny(samples)) continue;
+      let pillBox = null;
+      if (a.label !== undefined) {
+        const { w, h } = pillSize(a.label);
+        const offd = (w / 2) * Math.abs(ux) + (h / 2) * Math.abs(uy) + 4;
+        pillBox = { x: start.x - ux * offd - w / 2, y: start.y - uy * offd - h / 2, width: w, height: h };
+        if (!insideFrame(pillBox) || avoid.some((k) => hitKo(pillBox, k))) return abort('insufficient margin for off-target label');
+      }
+      el('line', { x1: start.x, y1: start.y, x2: bx, y2: by, stroke: color, 'stroke-width': 3, 'stroke-linecap': 'round' });
+      el('polygon', { points: `${end.x},${end.y} ${wing1.x},${wing1.y} ${wing2.x},${wing2.y}`, fill: color });
+      if (pillBox) pill(a.label, pillBox.x, pillBox.y, color);
+      res.applied = true;
+      const minX = Math.min(start.x, end.x);
+      const minY = Math.min(start.y, end.y);
+      res.rect = rr(unshift({ x: minX, y: minY, width: Math.max(start.x, end.x) - minX, height: Math.max(start.y, end.y) - minY }));
+      return res;
+    }
+    return abort('arrow would cross a target');
+  };
+
   const results = [];
   annotations.forEach((a, index) => {
     const res = { index, type: a.type };
     results.push(res);
     const color = a.color || DEFAULT;
     try {
+      if (off) return drawOff(a, res, color);
       if (a.type === 'box') {
         let rect;
         if (a.selector !== undefined) {

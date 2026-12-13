@@ -37,7 +37,7 @@ Do not read stage 05, 06 or 07 records. The two files named under Verify are ref
 1. Claim the work tree and branch for this run, then create or switch to a clean branch or work tree from `<base ref>` as `plan.md` says, with the commands in `../04-implement/references/work-tree.md` ("Claim" first). Do not stash, do not switch a modified branch back, do not revert anything. Stage 04 reuses this branch and path.
 2. Start the dev server for the app root with `dev_server.py up` on the run's dev port (`run_claim.py port --key <RUN> --kind dev`), state file `<runs>/<RUN>/03b-baseline/dev-server.json`, with `--preload` when Notes has `dev prefetch: on` and `--nm-template` when it has `nm template: on`, for the key or repo (`references/baseline-steps.md` "Server").
 3. Start the headless browser on the run's CDP port (`run_claim.py port --key <RUN> --kind cdp`) with the profile `<run id lowercase>`.
-4. Capture each UI-checkable row at its widths into `<runs>/<RUN>/03b-baseline/shots/row<N>__<W>x<H>.png` (the names stage 05 uses). On a page behind a login, one sign-in `interact.js` call per page and width covers all of that page's rows. A row that cannot be captured (section not placed, sign-in fails, no check) is listed with the reason and no file.
+4. Capture each UI-checkable row at its widths into `<runs>/<RUN>/03b-baseline/shots/row<N>__<W>x<H>.png` (the names stage 05 uses). Every element shot passes `--context auto` (`"context":"auto"` in `interact.js`) and `--twin-out <runs>/<RUN>/03b-baseline/raw`, so `shots/` holds the framed reviewer image and `raw/row<N>__<W>x<H>__tight.png` the tight twin. Write each shot's `capture.clip` as a `- capture:` line in the record. On a page behind a login, one sign-in `interact.js` call per page and width covers all of that page's rows. A row that cannot be captured (section not placed, sign-in fails, no check) is listed with the reason and no file.
 5. Stop the browser. Leave the dev server running: stage 05 reuses it on the same app root.
 6. Write `baseline-record.md` as `references/baseline-steps.md` "Record" says. Write only inside `<runs>/<RUN>/03b-baseline/`: no `/tmp/*.json` scratch files (keep temporary JSON in that folder or pass it inline), and no append to `log/browser-cdp/LOG.md` (stage workers do not write skill logs). Return the record path and each audit row. Do not open stage 04.
 
@@ -47,7 +47,7 @@ Do not read stage 05, 06 or 07 records. The two files named under Verify are ref
 |-------|---------------|
 | Skip | When skipped, the record says `status: skipped (<reason>)` and names which step 0 check fired. No claim, server or browser was started |
 | Clean base | The branch or work tree was cut from `<base ref>` and `git diff <base ref>` of the app root is empty at capture time. No stash, branch switch back or revert was used |
-| Shots | Each captured row has `shots/row<N>__<W>x<H>.png` for every width it names, or is listed under "Not captured" with a reason |
+| Shots | Each captured row has `shots/row<N>__<W>x<H>.png` for every width it names, or is listed under "Not captured" with a reason. Each element shot has a `- capture:` line with its rect, and `raw/row<N>__<W>x<H>__tight.png` |
 | Sign-ins | The number of sign-in calls equals the number of distinct page and width pairs among the captured rows on login pages. A page whose first call aborted before any screenshot may add one retry; the record line reads `sign-ins: N (1 retry on <page>)` |
 | Clean | Browser stopped; dev server running (unless skipped); `git diff --cached` still empty; no file edited in the app root |
 | Write scope | Every file written is under `<runs>/<RUN>/03b-baseline/`. No `/tmp/*.json`, no `log/browser-cdp/LOG.md` entry |
@@ -57,6 +57,7 @@ Do not read stage 05, 06 or 07 records. The two files named under Verify are ref
 | Artifact | Location | Format |
 |----------|----------|--------|
 | Record | `<runs>/<RUN>/03b-baseline/baseline-record.md` | See `references/baseline-steps.md` "Record" |
-| Screenshots | `<runs>/<RUN>/03b-baseline/shots/` | PNG, `row<N>__<W>x<H>.png` |
+| Screenshots | `<runs>/<RUN>/03b-baseline/shots/` | PNG, `row<N>__<W>x<H>.png` (reviewer image) |
+| Raw twins | `<runs>/<RUN>/03b-baseline/raw/` | PNG, `row<N>__<W>x<H>__tight.png` (tight unannotated; not evidence) |
 | Server state | `<runs>/<RUN>/03b-baseline/dev-server.json`, `dev-server.log` | Written by `dev_server.py up`; stage 05 and `stop` read it |
 | Branch and work tree | The work tree in `plan.md` | Created from `<base ref>`, no edits; stage 04 reuses it |

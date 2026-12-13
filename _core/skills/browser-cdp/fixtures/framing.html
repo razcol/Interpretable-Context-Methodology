@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Framing fixture</title>
+<style>
+  html, body { margin: 0; background: #fff; color: #111; font: 20px/24px Arial, Helvetica, sans-serif; }
+  /* Case 3: a target in the top-left corner of the document (clamping, zero margin). */
+  #edge-target { position: absolute; left: 0; top: 0; width: 40px; height: 24px; background: #2563eb; color: #fff; font: 600 12px/24px Arial, Helvetica, sans-serif; text-align: center; }
+  /* Case 1: a 9.2 x 23.4 px asterisk at a fractional y, 2 px after the digits. */
+  #pricing-card { position: absolute; left: 120px; top: 100px; width: 420px; padding: 48px 40px; background: #f3f4f6; }
+  #pricing-card h3 { margin: 0 0 44px; font: 700 18px/24px Arial, Helvetica, sans-serif; }
+  #price-row { display: flex; align-items: flex-start; height: 24px; }
+  #digits { display: inline-block; height: 24px; line-height: 24px; }
+  #star { display: inline-block; width: 9.2px; height: 23.4px; margin-left: 2px; line-height: 23.4px; font-weight: 700; color: #b91c1c; transform: translateY(0.5px); }
+  /* Case 2: a 180 x 60 px card in a padded section. */
+  #sec { position: absolute; left: 120px; top: 420px; width: 520px; padding: 48px; background: #e5e7eb; }
+  #normal-card { box-sizing: border-box; width: 180px; height: 60px; padding: 8px; background: #fff; border: 1px solid #9ca3af; font-size: 16px; }
+</style>
+</head>
+<body>
+<div id="edge-target">edge</div>
+<section id="pricing-card">
+  <h3>Pricing</h3>
+  <div id="price-row"><span id="digits">149,900</span><span id="star">*</span></div>
+</section>
+<section id="sec">
+  <div id="normal-card">Standard plan</div>
+</section>
+</body>
+</html>

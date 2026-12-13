@@ -169,8 +169,12 @@ NSS9_RESULT = ('- result: 4 PASS, 0 FAIL, 0 NOT VERIFIED (row 4 PASS covers the 
                'see "Not verified")')
 
 
-def make_run(tmp, before=(), after=(), report=None, baseline=()):
+def make_run(tmp, before=(), after=(), report=None, baseline=(), extra=()):
     run = Path(tmp, "runs", "ABC-1")
+    for name, data in extra:  # files anywhere in the run folder, for example 05-verify/raw/row1__1440x900__tight.png
+        p = run / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
     for name, data in baseline:
         p = run / "03b-baseline" / "shots" / name
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -435,6 +439,13 @@ class BaselineCollect(unittest.TestCase):
             self.assertEqual(evidence_html.collect_baseline(run), ([], 0))
             self.assertEqual(evidence_html.collect_nested(run), [])
 
+    def test_shot_key_rejects_tight_twin(self):
+        self.assertIsNone(evidence_html.shot_key(Path("row1__1440x900__tight.png")))
+        self.assertIsNone(evidence_html.shot_key(Path("row1__1440x900__full.png")))
+        self.assertIsNone(evidence_html.shot_key(Path("row1__1440x900__measure.png")))
+        self.assertTrue(evidence_html.is_canonical_shot(Path("row1__1440x900.png")))
+        self.assertFalse(evidence_html.is_canonical_shot(Path("row1__1440x900__sel-a.png")))
+
     def test_shot_key(self):
         self.assertEqual(evidence_html.shot_key(Path("x/Row12__1440x900.PNG")), (12, "", 1440, 900))
         self.assertEqual(evidence_html.shot_key(Path("row2-closed__375x812.png")), (2, "closed", 375, 812))
@@ -569,6 +580,44 @@ class BaselineCli(unittest.TestCase):
         self.assertNotIn("After only", text)
         self.assertNotIn("No after-shot", text)
         self.assertIn("Other files (not compared): 1", text)
+
+    def test_raw_tight_twins_ignored_and_reviewer_shots_paired(self):
+        """W8: shots/ holds the reviewer image, raw/ the tight twin; only the reviewer images are paired and embedded."""
+        out, text = self.render_run(
+            baseline=[("row1__1440x900.png", png(520, 180, b"b"))],
+            after=[("row1__1440x900.png", png(520, 180, b"a"))],
+            extra=[("03b-baseline/raw/row1__1440x900__tight.png", png(40, 24, b"bt")), ("05-verify/raw/row1__1440x900__tight.png", png(40, 24, b"at"))])
+        self.assertEqual((out["baselineCount"], out["afterCount"]), (1, 1))
+        self.assertEqual(out["framingMismatch"], [])
+        self.assertEqual(text.count("<img "), 2)
+        self.assertNotIn("__tight", "".join(re.findall(r"<img [^>]*>", text)))
+        self.assertNotIn("Framing differs", text)
+        self.assertNotIn("raw/", text)
+
+    def test_tight_twin_accidentally_in_shots_goes_to_other_files(self):
+        out, text = self.render_run(
+            baseline=[("row1__1440x900.png", png(520, 180, b"b"))],
+            after=[("row1__1440x900.png", png(520, 180, b"a")), ("row1__1440x900__tight.png", png(40, 24, b"t"))])
+        self.assertEqual((out["baselineCount"], out["afterCount"]), (1, 1))
+        self.assertEqual(out["framingMismatch"], [])
+        self.assertEqual(text.count("<img "), 2)
+        other = text.split("Other files (not compared): 1", 1)[1].split("</details>", 1)[0]
+        self.assertIn("05-verify/shots/row1__1440x900__tight.png", other)
+
+    def test_canonical_stem_wins_over_sel_suffix_no_sort_accident(self):
+        """A __sel-a duplicate sorts before nothing, but must never be paired instead of (or besides) the canonical file."""
+        out, text = self.render_run(
+            baseline=[("row1__1440x900.png", png(400, 200, b"b"))],
+            after=[("row1__1440x900.png", png(400, 200, b"a")), ("row1__1440x900__sel-a.png", png(100, 50, b"s"))])
+        self.assertEqual(out["framingMismatch"], [])
+        self.assertEqual((out["baselineCount"], out["afterCount"]), (1, 1))
+        self.assertEqual(len(re.findall(r"<h3>", text)), 1)
+        self.assertEqual(text.count("<img "), 2)
+        other = text.split("Other files (not compared): 1", 1)[1].split("</details>", 1)[0]
+        self.assertIn("05-verify/shots/row1__1440x900__sel-a.png", other)
+        # Direct callers of pair_by_stem get the same preference.
+        pairs = evidence_html.pair_by_stem([Path("row1__1440x900.png")], [Path("row1__1440x900__sel-a.png"), Path("row1__1440x900.png")])
+        self.assertEqual(pairs[0][2].name, "row1__1440x900.png")
 
     def test_framing_mismatch_is_flagged(self):
         out, text = self.render_run(

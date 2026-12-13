@@ -43,12 +43,12 @@ A profile name must match `^[a-z0-9][a-z0-9-]{0,40}$`: lowercase letters, digits
 | Need | Script | Key arguments | You get |
 |------|--------|---------------|---------|
 | Is this page reachable and ready? | `navigate.js` | `--url`, `--fresh-context` for a visitor with no cookies or storage | status, final URL, title, ready time |
-| Screenshot(s) | `screenshot.js` | `--url`, `--viewports 375x812,1280x800`, `--full-page` or `--selector`, optional `--annotations` / `--annotations-file`, `--shots` / `--shots-file` (several rows from one load), `--ready`, `--concurrency`, `--allow-blank` | PNG paths, sizes, sha256, per-annotation `applied` results. A blank capture is retaken once, then exit 12 |
+| Screenshot(s) | `screenshot.js` | `--url`, `--viewports 375x812,1280x800`, `--full-page` or `--selector`, optional `--annotations` / `--annotations-file`, `--shots` / `--shots-file` (several rows from one load), `--ready`, `--concurrency`, `--allow-blank`, `--context auto\|N` with `--context-min` / `--context-max`, `--context-rect x,y,w,h`, `--twin-out DIR` (see "Context framing") | PNG paths, sizes, sha256, per-annotation `applied` results. A blank capture is retaken once, then exit 12 |
 | Console, page errors, failed/4xx requests | `capture.js` | `--url`, `--out details.json` | counts plus the first 50 of each |
 | Page structure for reasoning | `snapshot.js` | `--url`, `--mode a11y\|dom\|html\|text`, `--selector` | file path plus stats |
 | Compare two screenshots | `diff.js` | `--baseline`, `--current`, `--max-diff-ratio`, `--init` | match, diff ratio, diff PNG |
 | Does a local page scroll sideways? | `measure.js` | `--url` (localhost or file:// only), `--viewports 1920x1080,1440x900,1100x800`, `--selector`, `--ready`, `--concurrency` | per viewport: `scrollWidth`, `innerWidth`, `overflowPx`, section box, screenshot |
-| Click, type, submit, assert | `interact.js` | `--steps '[...]'` (a `screenshot` step takes optional `allowBlank: true`), optional `--url`, `--fresh-context`, `--secrets-file`, `--responses` | per-step results, console errors, matched responses |
+| Click, type, submit, assert | `interact.js` | `--steps '[...]'` (a `screenshot` step takes optional `allowBlank: true`, `context`, `contextMin`, `contextMax`, `contextRect`, `twinOut`), optional `--twin-out DIR`, `--url`, `--fresh-context`, `--secrets-file`, `--responses` | per-step results, console errors, matched responses |
 | Cookies and localStorage | `state.js` | `cookies-get`, `cookies-set`, `storage-get`, ... | redacted values by default |
 
 Snapshot modes:
@@ -114,6 +114,17 @@ node scripts/screenshot.js --url http://localhost:3000/ --name home --out-dir ./
 ```
 
 Annotated PNGs are for humans and reports, not baselines: do not pass them to `diff.js` as the baseline. Take a clean shot for diffs. Re-verify with `bash fixtures/run-annotate.sh [OUT_DIR]` (browser started; it starts the fixture server itself if port 8765 is free).
+
+### Context framing and off-target annotations
+
+Opt-in, so a call without the flags below is unchanged (same output, same pixels; `fixtures/run-compat.sh`). `ticket-execution` stages 03b and 05 always pass them.
+
+- `--context auto|N` (needs `--selector`; not with `--full-page`): the PNG is a clip around the target instead of the tight crop. `auto` takes the nearest parent block, with margins between `--context-min` (28 to 400, default 32) and `--context-max` (up to 600, default 160); `N` (1 to 600) is a fixed margin. The clip is clamped to the document. Per shot: `context`, `contextMin`, `contextMax` in `--shots` rows and `screenshot` steps (the top-level flags are defaults).
+- `--context-rect x,y,w,h` replays a recorded clip (document pixels) exactly; not with `--context`, `--full-page` or `--shots` (use `contextRect` per shot). With `--selector` the blank check and the twin still use that element.
+- `--twin-out DIR` writes the tight unannotated capture as `<DIR>/<name>__<W>x<H>__tight.png` (`<DIR>/<name>__tight.png` in `interact.js`). Order per shot: tight capture and blank check first (the blank check never sees the clip or an overlay), then the twin, then the clip with the overlay.
+- Result keys appear only when used: `capture: {clip, target, margins, clamped, source}` and `twin: {path, ..., image}`. `margins` are target-to-clip-edge distances.
+- Off-target drawing (every annotation in a framed shot): no pixel is drawn inside the target rect rounded outward by 1 px. A box is stroked at least 4 px outside it (`padding` below 4 is raised to 4); badges and labels sit outside the box in the first of top, bottom, left, right that fits; an arrow stops 4 px short. A target under 28 px, or with text or an element within 6 px, gets margin ticks plus an outward label (`form: "callout"`, else `"box"`). Passed coordinates stay relative to the target's top-left. When nothing fits inside the clip, the mark is dropped with `applied: false` and a `reason` mentioning the margin.
+- Re-verify with `bash fixtures/run-annotate.sh` (it ends with `fixtures/test-framing.mjs`: `diffPixels` is 0 inside the target and the adjacent digits of `fixtures/framing.html`).
 
 ## Interaction steps
 

@@ -18,6 +18,9 @@
 //   {"action":"assert_text","contains":"...","selector":"css(optional, default body)"}
 //   {"action":"assert_url","contains":"..."}
 //   {"action":"screenshot","name":"file-base","fullPage":false,"selector":"css(optional)","annotations":[...](optional),"allowBlank":false(optional)}
+//     framing (opt-in, annotate.js): "context":"auto"|N (needs selector), "contextMin", "contextMax", "contextRect":{x,y,width,height}, "twinOut":"dir";
+//     --twin-out DIR is the default twinOut. The reviewer image is then a clip around the target with off-target annotations (result: capture),
+//     and the tight unannotated twin is written as <twinOut>/<name>__tight.png (result: twin). Without these keys nothing changes.
 //     blank-capture check: the tight unannotated capture is checked (DOM content + pixels, scripts/blank.js) before any overlay is drawn. A blank
 //     capture is retaken once (a fresh tab with a new navigation, or in place when an earlier step changed the page state), then the step fails
 //     with exit 12 (BLANK_CAPTURE); both PNGs and a redacted trace JSON are in <out-dir>/blank/. allowBlank:true skips the check for a legitimately solid element.
@@ -27,7 +30,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs, run, withBrowser, freshPage, gotoStable, freezeAnimations, parseViewport, ensureDir, fileInfo, profileOf, timeoutOf, waitForSelector, CliError, EXIT, DEFAULT_OUT } from './lib.js';
-import { validateAnnotations, withAnnotations } from './annotate.js';
+import { validateAnnotations, withAnnotations, captureFramed, validateFraming } from './annotate.js';
 import { probeDomContent, checkBlank, blankStem, allocateBlankPrefix, saveBlankArtifact } from './blank.js';
 
 const ACTIONS = ['goto', 'click', 'hover', 'type', 'press', 'select', 'wait_for', 'get_text', 'get_attr', 'eval', 'assert_text', 'assert_url', 'screenshot'];
@@ -72,6 +75,11 @@ function loadSteps(args) {
     if (s.annotations !== undefined) {
       if (s.action !== 'screenshot') throw new CliError('USAGE', `Step ${i} (${s.action}): "annotations" is only valid on a screenshot step`, EXIT.USAGE);
       validateAnnotations(s.annotations, `Step ${i} annotations`);
+    }
+    const framingKeys = ['context', 'contextMin', 'contextMax', 'contextRect', 'twinOut'].filter((k) => s[k] !== undefined);
+    if (framingKeys.length) {
+      if (s.action !== 'screenshot') throw new CliError('USAGE', `Step ${i} (${s.action}): ${framingKeys.map((k) => `"${k}"`).join(', ')} only valid on a screenshot step`, EXIT.USAGE);
+      validateFraming(s, `Step ${i} (screenshot)`, { fullPage: s.fullPage === true });
     }
     if (s.allowBlank !== undefined) {
       if (s.action !== 'screenshot') throw new CliError('USAGE', `Step ${i} (${s.action}): "allowBlank" is only valid on a screenshot step`, EXIT.USAGE);
@@ -133,7 +141,7 @@ const redactBody = (t) => t.replace(/[A-Za-z0-9+/_=-]{32,}/g, '<redacted>').slic
 
 run(async () => {
   const args = parseArgs(process.argv.slice(2), {
-    strings: ['steps', 'steps-file', 'url', 'viewport', 'out-dir', 'profile', 'timeout', 'secrets-file', 'responses'],
+    strings: ['steps', 'steps-file', 'url', 'viewport', 'out-dir', 'profile', 'timeout', 'secrets-file', 'responses', 'twin-out'],
     booleans: ['new-tab', 'fresh-context'],
   });
   const steps = loadSteps(args);
@@ -143,6 +151,7 @@ run(async () => {
       throw new CliError('USAGE', `Step ${i}: secret "${s.secret}" is not in ${args.secretsFile ? 'the secrets file' : '--secrets-file (not given)'}`, EXIT.USAGE);
     }
   });
+  if (args.twinOut !== undefined && (typeof args.twinOut !== 'string' || args.twinOut.trim() === '')) throw new CliError('USAGE', '--twin-out must be a directory path', EXIT.USAGE);
   const timeout = timeoutOf(args);
   const outDir = ensureDir(args.outDir || DEFAULT_OUT);
   const vp = parseViewport(args.viewport || '1280x800');
@@ -319,6 +328,9 @@ async function runSteps(browser, args, steps, secrets, { timeout, outDir, vp, wa
             const file = path.join(outDir, `${safeName}.png`);
             const fullPage = s.fullPage === true;
             // The blank check runs on the tight unannotated capture, before any overlay is drawn.
+            const fr = validateFraming(s, `Step ${i} (screenshot)`, { fullPage });
+            const twinDir = fr.twinOut !== undefined ? fr.twinOut : args.twinOut;
+            const twinFile = twinDir ? path.join(twinDir, `${safeName}__tight.png`) : undefined;
             const takeOnce = async (target) => {
               await freezeAnimations(target);
               let el = null;
@@ -326,6 +338,7 @@ async function runSteps(browser, args, steps, secrets, { timeout, outDir, vp, wa
                 el = await waitForSelector(target, s.selector, timeout, { visible: true });
                 await el.evaluate((e) => e.scrollIntoView({ block: 'center', inline: 'center' }));
               }
+              if (fr.context || fr.contextRect || twinFile) return captureFramed(target, el, { ...fr, fullPage, annotations: Array.isArray(s.annotations) ? s.annotations : [], allowBlank: s.allowBlank === true }, file, twinFile);
               const shoot = (opts) => (el ? el.screenshot(opts) : target.screenshot({ ...opts, fullPage }));
               const annotated = () => withAnnotations(target, s.annotations, el ? { target: el } : { fullPage }, () => shoot({ path: file }));
               if (s.allowBlank) return { blank: false, applied: (await annotated()).annotations };
@@ -372,6 +385,8 @@ async function runSteps(browser, args, steps, secrets, { timeout, outDir, vp, wa
             else if (fullPage) r.fullPage = true;
             r.file = fileInfo(file);
             if (res.applied) r.annotations = res.applied;
+            if (res.capture) r.capture = res.capture;
+            if (res.twin) r.twin = res.twin;
             if (retake) r.retake = retake;
             break;
           }

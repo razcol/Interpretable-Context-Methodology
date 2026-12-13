@@ -15,6 +15,15 @@ example shots/full/) is never paired or embedded; its images are listed by path 
 one collapsed "Other files (not compared)" block. Stage 05 keeps raw and full-page
 captures in 05-verify/raw/.
 
+Two-image contract (browser-cdp context framing): shots/row<N>__<W>x<H>.png is the
+reviewer image (context clip, annotated in stage 05) and the only file that is paired
+and embedded. raw/row<N>__<W>x<H>__tight.png is the tight unannotated measured twin; the
+raw/ folders are never scanned, and a __tight, __full or __measure file that lands in a
+shots folder does not match the shot name, so it is listed under "Other files" and never
+paired. When one side has two files for the same row, width and variant, the canonical
+name row<N>__<W>x<H>.png is the evidence and the __sel-<slug> duplicate goes to "Other
+files", so file name order never decides a pair.
+
 Checklist counts come only from markdown tables whose header has a "#" and a
 "Result" column, by the first status word of the Result cell; list items and prose
 never count. Tables before the first heading that contains "supplementary", "mock"
@@ -151,6 +160,33 @@ def shot_key(path):
     if not m:
         return None
     return int(m.group(1)), (m.group(2) or "").lower(), int(m.group(3)), int(m.group(4))
+
+
+def is_canonical_shot(path):
+    """True for exactly row<N>[-variant]__<W>x<H> (no __sel-<slug> suffix): the name stage 03b and 05 write with --context."""
+    stem = Path(path).stem
+    return bool(SHOT_RE.fullmatch(stem)) and "__sel-" not in stem.lower()
+
+
+def dedupe_side(paths):
+    """(kept, extras): one evidence file per row, width and variant on one side.
+
+    The canonical name wins, then the name in lower case; the other files go to extras
+    (listed under "Other files"), so no accidental extra pair comes from file name order.
+    Files whose name is not a shot name stay in kept untouched.
+    """
+    groups = {}
+    for p in paths:
+        if shot_key(p):
+            groups.setdefault(pair_key(Path(p).stem), []).append(p)
+    best = {k: min(v, key=lambda p: (not is_canonical_shot(p), Path(p).name.lower(), str(p))) for k, v in groups.items()}
+    kept, extras = [], []
+    for p in paths:
+        if shot_key(p) and best[pair_key(Path(p).stem)] is not p:
+            extras.append(p)
+        else:
+            kept.append(p)
+    return kept, extras
 
 
 def rel(path, run_dir):
@@ -421,12 +457,12 @@ def pair_by_stem(baseline, after):
 
     Files match on the case-insensitive filename stem, ignoring a __sel-<slug> suffix
     (screenshot.js --selector writes row1__1440x900__sel-finish.png). Files that share a
-    key pair in sorted order, so the result is deterministic. Names that are not
-    row<N>__<W>x<H> sort last, by stem.
+    key pair in sorted order (canonical names before __sel-<slug> names), so the result
+    is deterministic. Names that are not row<N>__<W>x<H> sort last, by stem.
     """
     groups = {}
     for side, paths in ((0, baseline), (1, after)):
-        for p in sorted(paths):
+        for p in sorted(paths, key=lambda q: (not is_canonical_shot(q), Path(q).name.lower(), str(q))):
             groups.setdefault(pair_key(p.stem), ([], []))[side].append(p)
     pairs = []
     for key in sorted(groups, key=lambda k: (stem_key(k), k)):
@@ -685,6 +721,9 @@ def main(argv=None):
     else:
         after = after_all
         unused = baseline_all
+    baseline, extra_baseline = dedupe_side(baseline)
+    after, extra_after = dedupe_side(after)
+    unused = unused + extra_baseline + extra_after
     other = sorted(set(collect_nested(run_dir) + [rel(p, run_dir) for p in unused]))
     report = run_dir / "05-verify" / "verify-report.md"
     rows, counts = parse_checklist(report)

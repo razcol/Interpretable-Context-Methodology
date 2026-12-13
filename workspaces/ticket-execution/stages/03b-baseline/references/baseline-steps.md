@@ -59,8 +59,10 @@ The shot names match stage 05 (`row<N>__<W>x<H>.png`, `<N>` the checklist row nu
 
 | Check in plan | Command |
 |---------------|---------|
-| screenshot, measure | `node $B/scripts/screenshot.js --profile <p> --url "http://localhost:<port><path>" --viewports <W>x<H>,... [--selector '<css>'] --name row<N> --out-dir $R/shots --timeout 120000` |
-| interact | The `interact.js` call with the row's steps, ending in `{"action":"screenshot","name":"row<N>__<W>x<H>"}`, and no `assert_*` step that depends on the change |
+| screenshot, measure | `node $B/scripts/screenshot.js --profile <p> --url "http://localhost:<port><path>" --viewports <W>x<H>,... [--selector '<css>' --context auto] --name row<N> --out-dir $R/shots --twin-out $R/raw --timeout 120000` (`--context auto` on every element shot; `--twin-out` writes `$R/raw/row<N>__<W>x<H>__tight.png`) |
+| interact | The `interact.js` call with `--twin-out $R/raw` and the row's steps, ending in `{"action":"screenshot","name":"row<N>__<W>x<H>"[,"selector":"<css>","context":"auto"]}`, and no `assert_*` step that depends on the change |
+
+Each element shot's JSON has `capture.clip` (page x, y, width, height). Keep it for the `- capture:` lines in "Record". `shots/` holds only the reviewer images, `raw/` the tight twins.
 
 On a page that needs no login, the clean page is the baseline. Use `--timeout 120000` on the first call to a page; the first compile takes about 30 seconds. A baseline is a screenshot, not a check: no row is PASS or FAIL here, and an `assert_*` step is not run.
 
@@ -72,8 +74,8 @@ Read the root's row in `<data-root>/workspaces/ticket-execution/repos.md` "Test 
 
 ```bash
 node $B/scripts/interact.js --profile <p> --fresh-context --viewport <W>x<H> --timeout 60000 \
-  --url "http://localhost:<port><login path>" --steps-file $L --secrets-file $S --out-dir $R/shots \
-  --steps '[{"action":"goto","url":"http://localhost:<port><path>"}, {"action":"screenshot","name":"row<N>__<W>x<H>"}, ...]'
+  --url "http://localhost:<port><login path>" --steps-file $L --secrets-file $S --out-dir $R/shots --twin-out $R/raw \
+  --steps '[{"action":"goto","url":"http://localhost:<port><path>"}, {"action":"screenshot","name":"row<N>__<W>x<H>","selector":"<css>","context":"auto"}, ...]'
 ```
 
 - The sign-in takes about 35 seconds. The number of sign-ins equals the number of distinct page and width pairs among the captured rows. A second sign-in for the same pair fails the Sign-ins audit row, with one exception: when a page's single call aborted on an overlay or selector error before any screenshot was taken, retry that page once. Record it as `sign-ins: N (1 retry on <page>)`. A retry that aborts again leaves the rows "Not captured" with the failed step.
@@ -121,9 +123,15 @@ version: 1
 |---|------|------|--------|-------|
 | 1 | <line> | `/model` | 1440, 375 | `shots/row1__1440x900.png`, `shots/row1__375x812.png` |
 
+- capture: row1__1440x900 rect=120,400,520,180 viewport=1440x900 selector=#hero
+- capture: row1__375x812 rect=0,310,375,210 viewport=375x812 selector=#hero
+- capture: row2__1440x900 viewport=1440x900
+
 ## Not captured
 <Each row with the reason (not on the clean branch, needs login, form row, server failed). Or none.>
 ```
+
+One `- capture:` line per captured shot, under the table: `rect=<x>,<y>,<w>,<h>` is `capture.clip` (page pixels), `viewport` the width, `selector` the row's selector. A viewport-only shot has no `rect=` and no `selector=`. Stage 05 replays each rect with `--context-rect`.
 
 A skipped run:
 
