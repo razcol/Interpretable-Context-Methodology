@@ -17,6 +17,7 @@ The chat is often rooted in the app repo, so the records, the browser and the ot
 | `npm run lint` or `npx eslint` in an app root | `all` |
 | `write_record.py` | `all` (it writes outside the app-repo sandbox) |
 | `run_claim.py` (every command) | `all` (it writes claims and commits in the data root) |
+| `freeze_check.py` | `all` (`journalctl` needs read access to the system journal) |
 | `version_snapshot.py` (every command) | `all` (it writes refs in a root outside the chat's folder) |
 | `reverify_scope.py` | `all` (it runs `version_snapshot.py diff` in a root outside the chat's folder) |
 | wp-graphql `python3 scripts/wp_graphql.py` (every command, run from the skill folder) | `all` |
@@ -86,6 +87,17 @@ C list    [--ws <ws>] [--checkout <path>] --fail-if-live                        
 - The run's browser profile is the run id in lowercase (`ond-123` or `ond-123--dev--try-a`). Start it on the run's cdp port and pass `--profile` to every browser-cdp script; never the default profile or port.
 - A claim whose process is gone, whose ai-system checkout is gone, or that nothing touched for 2 hours is stale; the next `claim` on that run replaces it and reports `staleCleared`.
 - `commit` revives an age-stale claim whose PID is still alive. `list --fail-if-live` checks all workspaces by default and exits 3 on `live`, `possibly-live` (age-stale up to 24 hours with a live PID; the error prints `end --force`) or a corrupt `claim.lock`, and exits 2 on an invalid or unknown `--ws`. Plain `list` always exits 0.
+
+## freeze_check.py (orchestrator, any stage)
+
+```bash
+python3 <checkout>/_core/data-root/freeze_check.py --since '<ts>' [--until '<ts>'] [--min-gap <minutes>]
+```
+
+- Shared helper next to `run_claim.py`, not a `tools/` script. Run it with `required_permissions: all`. It reads `journalctl -o short-unix` and nothing else.
+- `--since` is a local time (`2026-12-07 10:00`) or an epoch (`@1796625253`); `--min-gap` defaults to 20 minutes and a gap must exceed it.
+- Prints a JSON list, `[]` when none: `[{"start", "end", "startEpoch", "endEpoch", "minutes"}]`. Each item is a silence in the journal longer than `--min-gap` that ends with a `Clock change detected` line (the VM was frozen and resumed), unless it starts inside a burst of clock changes (more than 3 in the 10 minutes before it).
+- Exit 0 always. When `journalctl` is missing or fails it prints `freeze check: not run (<error>)`: report that line, it is not a finding. Tests: `python3 <checkout>/_core/data-root/test_freeze_check.py`.
 
 ## dev_server.py (stages 03b, 04, 05 and 06)
 

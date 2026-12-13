@@ -68,6 +68,8 @@ Runs on different keys — and runs of the same key on different bases or approa
 
 `commit` and `end` are always separate shell calls. Never chain them (`C commit ... && C end ...`): run `commit`, read its JSON, then run `end`. `release --token` is the deprecated name of `end --claim-id`; do not use it.
 
+Freeze check: when a stage's wait or the `touchedAt` gap in the run claim exceeds 20 minutes, run `python3 ../../_core/data-root/freeze_check.py --since '<stage start>'` (`shared/tools.md`, `required_permissions: all`). If a freeze spanned the stage, report it in one line and do not count that stage as a failed retry under the skill's section 6; `not run (...)` is not a finding.
+
 Claim status: right after stage 06 and right after stage 07, the orchestrator's message has one line for the claim, so a stale lock is never silent. `claim: ended` when `end` printed `"ok": true`. Otherwise `claim: still held — <reason>` (the exit code and error `end` printed, or why `end` did not run yet, for example a checkpoint is waiting). Never leave the line out.
 
 The same claim-status line is in the message at every other end of a run (the stop after 03 for your answers, the end after 08 when it accepted no comment, a blocked or failed stage, `stop`).
