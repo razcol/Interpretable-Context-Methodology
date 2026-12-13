@@ -73,6 +73,15 @@ These come from the repo itself or from the workflow, so they need no id:
 
 Never take the implementer's or fixer's lint, format or test output as evidence. Run it again or read the code.
 
+### Review discipline
+
+Apply these four rules to every review:
+
+1. **Inspect the output and require hard real cases.** Open sample outputs (PNGs, HTML, JSON, or rendered artifacts) directly; exit codes, file names, and sizes alone are not evidence. Check that the test set includes hard real cases (such as small, dark, white-background, high single-color share, fractional-rect, or tight adjacent-glyph inputs), not only happy-path fixtures.
+2. **Shared-tool behavior changes start opt-in.** New behavior in a shared tool goes behind an opt-in flag or option so existing callers remain backward-compatible. Exception: workflow callers that explicitly pass the flag may enable the new behavior on their side.
+3. **Fix or mechanically test every risk.** A risk found in review must be fixed or guarded by a mechanical test or check. Prose warnings alone do not clear a risk.
+4. **Approval names what was opened.** An `APPROVED` verdict must name the concrete files, outputs, and artifacts the reviewer opened under `## Scope read`. A numbers-only or exit-code-only sign-off is not `APPROVED`.
+
 ## Severity and verdict
 
 - HIGH: the change breaks behaviour, data or security, or misses an acceptance line.
@@ -123,7 +132,7 @@ Verdict: <APPROVED | CHANGES_REQUESTED>.
 
 ## Scope read
 
-- <the diff commands run, the importers read, the files read outside the diff>
+- <the diff commands run, the importers read, the files read outside the diff, and the concrete outputs/artifacts opened>
 
 ## Lint
 

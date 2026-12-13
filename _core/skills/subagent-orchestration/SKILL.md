@@ -89,6 +89,8 @@ Blocked is not failed. When the output says a rule, permission or missing access
 
 A notice that a background job finished is not a result. Check the output.
 
+For code-review and verification units, also apply the review discipline rules in [../code-review/SKILL.md](../code-review/SKILL.md) ("Review discipline").
+
 ## 7. Report progress
 
 One line per finished unit:
