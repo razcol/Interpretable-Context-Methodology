@@ -213,7 +213,7 @@ class ScopeTests(unittest.TestCase):
     def test_only_node_npm_next_and_cdp_chrome_kinds_are_considered(self):
         self.s.add(200, 1, 200, "python3", ["python3", "-m", "http.server"], cwd=self.s.ora, port=3001)
         self.s.add(201, 1, 201, "vim", ["vim", "x"], cwd=self.s.ora)
-        self.s.add(202, 1, 202, "chrome", ["/usr/bin/google-chrome", "--user-data-dir=/home/u/.config/google-chrome"],
+        self.s.add(202, 1, 202, "chrome", ["/usr/bin/google-chrome", f"--user-data-dir={os.path.join(self.s.tmp, 'user-chrome')}"],
                    cwd=self.s.ora)
         self.assertEqual(scan(self.s)["candidates"], [])
 
@@ -527,7 +527,7 @@ class ApplyTests(unittest.TestCase):
 
     def test_group_with_a_foreign_member_gets_per_pid_signals_for_candidates_only(self):
         self.server_group()
-        self.s.add(399, 2, 300, "less", ["less", "notes.txt"], cwd="/home/u")  # in the group, not ours
+        self.s.add(399, 2, 300, "less", ["less", "notes.txt"], cwd=self.s.tmp)  # in the group, not ours
         self.s.dies_on_term = {300, 301, 302}
         _, data = self.apply()
         self.assertEqual(data["candidates"][0]["signal"], "pids")
@@ -547,7 +547,7 @@ class ApplyTests(unittest.TestCase):
         res = scan(self.s)
         cand = res["candidates"][0]
         self.assertEqual(cand["signal"], "group")
-        self.s.add(399, 2, 300, "less", ["less"], cwd="/home/u")
+        self.s.add(399, 2, 300, "less", ["less"], cwd=self.s.tmp)
         own = preflight.own_tree(self.s, {p.pid: p for p in self.s.procs()})
         self.s.dies_on_term = {300, 301, 302}
         preflight.act(self.s, cand, own, 1)
