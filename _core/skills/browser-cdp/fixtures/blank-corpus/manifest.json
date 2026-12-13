@@ -1,0 +1,80 @@
+[
+  {
+    "file": "blank-row6-1440.png",
+    "expectedBlank": true,
+    "sha256": "358fde75c29fa868d7e983f278492b866a92cc77d77a8acd667a8c3986d4f4c8",
+    "note": "Flat #000000 blank (OND-84 row 6, 1440)"
+  },
+  {
+    "file": "blank-row6-1920.png",
+    "expectedBlank": true,
+    "sha256": "358fde75c29fa868d7e983f278492b866a92cc77d77a8acd667a8c3986d4f4c8",
+    "note": "Flat #000000 blank (OND-84 row 6, 1920)"
+  },
+  {
+    "file": "blank-row7-7color-1440.png",
+    "expectedBlank": true,
+    "sha256": "e76b73ee06999aa0c829ed5c89ce263adc7d3b4b16e5883e43d416fb30a4ca17",
+    "note": "7-color dark gradient plus black band blank (OND-84 row 7, 1440)"
+  },
+  {
+    "file": "blank-showroom-white-1440.png",
+    "expectedBlank": true,
+    "sha256": "2d01a4bdae9f27ee31ed05a61ae2c973cbbb024cd7d7c1f50eec158a7f5b28cf",
+    "note": "Flat #ffffff blank (showroom phone link)"
+  },
+  {
+    "file": "good-baseline-row5-1440.png",
+    "expectedBlank": false,
+    "sha256": "5450b914fc3c7251fe362d32fb5a01f5eccb80116697f8eeedf089bc79bc7c34",
+    "note": "97.6% single-color dark crop with a thin glyph"
+  },
+  {
+    "file": "good-footer-1440.png",
+    "expectedBlank": false,
+    "sha256": "10335619e318fcaf0e591ecb7c316a3939d6a37c066c787a18e822d79f39e14e",
+    "note": "95.4% dark desktop footer"
+  },
+  {
+    "file": "good-footer-375.png",
+    "expectedBlank": false,
+    "sha256": "a9bfcc99b284660d550083b1cb4d60585680b7341502a5760128b700d8275c39",
+    "note": "94.5% dark mobile footer"
+  },
+  {
+    "file": "good-drawer-1920.png",
+    "expectedBlank": false,
+    "sha256": "363c1e3bac514d2c344d27524e1d198348b113a606ee91a7a5b3570db80ce700",
+    "note": "95.7% white-bg drawer"
+  },
+  {
+    "file": "good-footnote-white-1440.png",
+    "expectedBlank": false,
+    "sha256": "e08e8b3d6b2f307792acf35ffbfda153b8a51c0d87c9a58afe1ff3f0be2d3825",
+    "note": "Small white-bg crop (64x18)"
+  },
+  {
+    "file": "good-showrooms-4505-white.png",
+    "expectedBlank": false,
+    "sha256": "39b863d87cedfe0e267295bc175345f43572a7b27d808e30b96f8645c7ee74e5",
+    "note": "Tiny 94.2% white-bg crop (37x22)"
+  },
+  {
+    "file": "good-row6-phone-1440.png",
+    "expectedBlank": false,
+    "sha256": "89d883ccecefa2cd3ae1887b4c0afc940dd7ff3979a3f79bfa415aeb8010d309",
+    "note": "Good twin of blank-row6"
+  },
+  {
+    "file": "good-row7-contact-1920.png",
+    "expectedBlank": false,
+    "sha256": "c8444273e287d21627c6d8e14127707526db200992002f3971e810662b16cc50",
+    "note": "Good twin of the 7-color blank-row7"
+  },
+  {
+    "file": "good-row7-contact-375.png",
+    "expectedBlank": false,
+    "sha256": "226653a057aac6af7fe49e59e56baf6908fe5110fc7a4d8f831bc3f7e25d38e2",
+    "note": "Good mobile twin of blank-row7"
+  }
+]

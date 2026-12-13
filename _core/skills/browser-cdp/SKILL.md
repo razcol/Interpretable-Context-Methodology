@@ -43,12 +43,12 @@ A profile name must match `^[a-z0-9][a-z0-9-]{0,40}$`: lowercase letters, digits
 | Need | Script | Key arguments | You get |
 |------|--------|---------------|---------|
 | Is this page reachable and ready? | `navigate.js` | `--url`, `--fresh-context` for a visitor with no cookies or storage | status, final URL, title, ready time |
-| Screenshot(s) | `screenshot.js` | `--url`, `--viewports 375x812,1280x800`, `--full-page` or `--selector`, optional `--annotations` / `--annotations-file`, `--shots` / `--shots-file` (several rows from one load), `--ready`, `--concurrency` | PNG paths, sizes, sha256, per-annotation `applied` results |
+| Screenshot(s) | `screenshot.js` | `--url`, `--viewports 375x812,1280x800`, `--full-page` or `--selector`, optional `--annotations` / `--annotations-file`, `--shots` / `--shots-file` (several rows from one load), `--ready`, `--concurrency`, `--allow-blank` | PNG paths, sizes, sha256, per-annotation `applied` results. A blank capture is retaken once, then exit 12 |
 | Console, page errors, failed/4xx requests | `capture.js` | `--url`, `--out details.json` | counts plus the first 50 of each |
 | Page structure for reasoning | `snapshot.js` | `--url`, `--mode a11y\|dom\|html\|text`, `--selector` | file path plus stats |
 | Compare two screenshots | `diff.js` | `--baseline`, `--current`, `--max-diff-ratio`, `--init` | match, diff ratio, diff PNG |
 | Does a local page scroll sideways? | `measure.js` | `--url` (localhost or file:// only), `--viewports 1920x1080,1440x900,1100x800`, `--selector`, `--ready`, `--concurrency` | per viewport: `scrollWidth`, `innerWidth`, `overflowPx`, section box, screenshot |
-| Click, type, submit, assert | `interact.js` | `--steps '[...]'`, optional `--url`, `--fresh-context`, `--secrets-file`, `--responses` | per-step results, console errors, matched responses |
+| Click, type, submit, assert | `interact.js` | `--steps '[...]'` (a `screenshot` step takes optional `allowBlank: true`), optional `--url`, `--fresh-context`, `--secrets-file`, `--responses` | per-step results, console errors, matched responses |
 | Cookies and localStorage | `state.js` | `cookies-get`, `cookies-set`, `storage-get`, ... | redacted values by default |
 
 Snapshot modes:
@@ -71,24 +71,25 @@ Success: `{"ok": true, ...}` and exit 0. Failure: `{"ok": false, "error": {"code
 | 2 | BROWSER_NOT_RUNNING, BROWSER_UNREACHABLE | Run `browser.js start`. |
 | 3 | NAVIGATION_FAILED | Page unreachable (DNS, refused, bad TLS). |
 | 4 | ELEMENT_NOT_FOUND | Selector not present within `--timeout`. |
-| 5 | TIMEOUT | Navigation or wait exceeded `--timeout` (default 30000 ms; 60000 ms when several viewport pages run at once, see `references/one-render.md`). |
+| 5 | TIMEOUT | Navigation or wait exceeded `--timeout` (default 30000 ms; 60000 ms when `--concurrency 2` or more runs several viewport pages at once, see `references/one-render.md`). |
 | 6 | ASSERTION_FAILED | An `assert_*` step did not hold. |
 | 10 | DIFF_DETECTED | Only with `diff.js --fail-on-diff`. |
 | 11 | OVERFLOW_DETECTED | `measure.js`: at least one viewport scrolls sideways. `error.details` holds the full per-viewport result. |
+| 12 | BLANK_CAPTURE | Capture stayed blank after one retake. Both blank PNGs and redacted trace JSON are in `<out-dir>/blank/`. |
 | 99 | INTERNAL | Unexpected. Log it in `<data-root>/log/browser-cdp/LOG.md`. |
 
 An HTTP 404 or 500 is not a script failure. Check `status` in the JSON.
 
 ## Determinism rules (already built in, do not fight them)
 
-- Each screenshot, snapshot, capture and navigate call opens a fresh tab and closes it after. Each viewport of `screenshot.js` and `measure.js` is its own fresh tab with the cache off, set to its width before the page loads. The viewports of one call load at the same time (default 3 tabs, `--concurrency`).
+- Each screenshot, snapshot, capture and navigate call opens a fresh tab and closes it after. Each viewport of `screenshot.js` and `measure.js` is its own fresh tab with the cache off, set to its width before the page loads. The viewports of one call load one after the other (default 1 tab; opt in to parallel loads with `--concurrency 2..6`).
 - Device scale factor 1, animations and transitions disabled, reduced motion on, fonts awaited, network idle awaited (or the `--ready` element, see `references/one-render.md`).
 - File names are `<name>__<W>x<H>[__full|__sel-x].png`. Same command, same names.
 - Page text, time, ads and other live content can still change pixels. For diffs on live sites use `--max-diff-ratio` and compare against a baseline from the same machine.
 
 ## One render per row
 
-A verify row usually needs one URL at several widths, and a pass often has several rows on one URL. Do not call `screenshot.js` once per row and width. Name all widths in `--viewports` (they load at the same time) and put all rows of that URL in one `--shots` array (one page load per width). `--ready CSS` waits for the named element instead of a fixed network-idle wait. Concurrency cap and headed rule, `--shots` schema and output, failure output, `--ready` rules and examples: `references/one-render.md`. Existing calls need no change.
+A verify row usually needs one URL at several widths, and a pass often has several rows on one URL. Do not call `screenshot.js` once per row and width. Name all widths in `--viewports` (sequential by default; `--concurrency 2..6` loads them at the same time) and put all rows of that URL in one `--shots` array (one page load per width). Every capture gets an automatic blank-capture guard (DOM content plus pixels, on the tight unannotated image): a blank capture is retaken once, then the call exits 12 with both PNGs and a redacted trace in `<out-dir>/blank/`. `--allow-blank` (or `"allowBlank": true` on a `--shots` row or an `interact.js` `screenshot` step) skips it for an element that is solid on purpose. `--ready CSS` waits for the named element instead of a fixed network-idle wait. Concurrency cap and headed rule, `--shots` schema and output, failure output, `--ready` rules and examples: `references/one-render.md`. Existing calls need no change.
 
 ## Annotated screenshots
 
@@ -126,7 +127,7 @@ Full examples: `references/recipes.md`.
 | `hover` | `selector` | Waits for the element to be visible, then moves the pointer over it (`page.hover`). A fixed overlay on top of the element receives the hover instead. |
 | `get_attr` | `selector`, `attr` | Result `{attr, value}`; `value` is `null` when the attribute is absent. Truncated at 2000 characters. |
 | `eval` | `expression` | Evaluates a read-only DOM inspection expression on the page (for example `document.title` or `[...document.querySelectorAll("a")].length`). The result is scrubbed through the secrets list and returned as `value` (JSON-serializable, over 4000 characters becomes `{truncated, preview}`). |
-| `screenshot` | `name`, optional `fullPage: true`, optional `selector`, optional `annotations: [...]` | `fullPage` captures the whole scrollable page. `selector` scrolls the element into view and captures just that element (it wins over `fullPage`). The result has `file` and echoes `fullPage` or `selector`. With `annotations` the result also has `annotations: [{index, type, selector?, applied, rect?, reason?}]` (see "Annotated screenshots"). Bad annotations exit USAGE before any step runs; `annotations` on any other action is USAGE too. |
+| `screenshot` | `name`, optional `fullPage: true`, optional `selector`, optional `annotations: [...]`, optional `allowBlank: true` | `fullPage` captures the whole scrollable page. `selector` scrolls the element into view and captures just that element (it wins over `fullPage`). The result has `file` and echoes `fullPage` or `selector`. With `annotations` the result also has `annotations: [{index, type, selector?, applied, rect?, reason?}]` (see "Annotated screenshots"). Bad annotations exit USAGE before any step runs; `annotations` on any other action is USAGE too. The tight unannotated capture is checked for blank first; a blank one is retaken once (a fresh tab with a new navigation, or in place when an earlier step changed the page), then the step fails with exit 12 (`BLANK_CAPTURE`, traces in `<out-dir>/blank/`). `allowBlank: true` skips the check; it is USAGE on any other action. |
 
 `eval` is a safety net, not a sandbox. It refuses with `USAGE` any expression that, after string literals are removed, contains an assignment, `++`/`--`, `new`, `delete`, `fetch`/`XMLHttpRequest`/`WebSocket`/`sendBeacon`, timers, `eval`/`Function`/`import`, storage or `cookie` or `location`/`history` access, or a mutating call (`.click(`, `.submit(`, `.remove(`, `.append*(`, `.setAttribute(`, `.set*(`, `.dispatchEvent(`, `.scroll*(` and similar). Use `click`/`type` steps to change the page, never `eval`.
 
@@ -157,8 +158,9 @@ When a step fails, the error is `{"ok": false, "error": {"code", "message", "det
 
 - `references/setup.md`: install and verify
 - `references/recipes.md`: the first test case, visual regression loop, login reuse, data gathering
-- `references/one-render.md`: concurrent viewports, `--shots`, `--ready`, `--concurrency`
+- `references/one-render.md`: sequential default and opt-in concurrent viewports, `--shots`, `--ready`, `--concurrency`, the blank-capture guard
 - `references/troubleshooting.md`: common failures and fixes
+- `fixtures/blank-corpus/`: frozen real PNGs (4 blank, 9 good) with `manifest.json`; `node fixtures/test-blank-corpus.mjs` checks the detector offline (no browser)
 - `fixtures/`: a local test page and server plus `run-all.sh`, `run-extra.sh`, `run-persist.sh`, `run-annotate.sh` to re-verify the scripts after any change. `run-one-render.sh` and `run-compat.sh` need a throwaway browser: `BCDP_HOME=<tmp dir>`, `node scripts/browser.js start --port <free port>`, then `PORT=<free port> OLD=<base copy of this folder> bash fixtures/run-one-render.sh [OUT_DIR]` and `PORT=<free port> bash fixtures/run-compat.sh <base copy of this folder> [OUT_DIR]`. They start their own fixture servers and never use a real site
 - `<data-root>/log/browser-cdp/LOG.md`: usage log, keep updating
 

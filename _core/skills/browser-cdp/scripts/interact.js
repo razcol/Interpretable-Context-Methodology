@@ -17,7 +17,10 @@
 //   {"action":"eval","expression":"document.title"}   (read-only DOM inspection; mutating expressions are refused; the result is scrubbed)
 //   {"action":"assert_text","contains":"...","selector":"css(optional, default body)"}
 //   {"action":"assert_url","contains":"..."}
-//   {"action":"screenshot","name":"file-base","fullPage":false,"selector":"css(optional)","annotations":[...](optional)}
+//   {"action":"screenshot","name":"file-base","fullPage":false,"selector":"css(optional)","annotations":[...](optional),"allowBlank":false(optional)}
+//     blank-capture check: the tight unannotated capture is checked (DOM content + pixels, scripts/blank.js) before any overlay is drawn. A blank
+//     capture is retaken once (a fresh tab with a new navigation, or in place when an earlier step changed the page state), then the step fails
+//     with exit 12 (BLANK_CAPTURE); both PNGs and a redacted trace JSON are in <out-dir>/blank/. allowBlank:true skips the check for a legitimately solid element.
 //     annotations: box/arrow/badge marks drawn in a temporary overlay removed right after capture (schema: scripts/annotate.js);
 //     the result then has annotations: [{index, type, selector?, applied, rect?, reason?}]. A missing selector gives applied:false, not a failure.
 // On a failing step the error carries details.consoleErrors, details.responses and details.steps (steps completed so far), scrubbed like normal output.
@@ -25,6 +28,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs, run, withBrowser, freshPage, gotoStable, freezeAnimations, parseViewport, ensureDir, fileInfo, profileOf, timeoutOf, waitForSelector, CliError, EXIT, DEFAULT_OUT } from './lib.js';
 import { validateAnnotations, withAnnotations } from './annotate.js';
+import { probeDomContent, checkBlank, blankStem, allocateBlankPrefix, saveBlankArtifact } from './blank.js';
 
 const ACTIONS = ['goto', 'click', 'hover', 'type', 'press', 'select', 'wait_for', 'get_text', 'get_attr', 'eval', 'assert_text', 'assert_url', 'screenshot'];
 
@@ -68,6 +72,10 @@ function loadSteps(args) {
     if (s.annotations !== undefined) {
       if (s.action !== 'screenshot') throw new CliError('USAGE', `Step ${i} (${s.action}): "annotations" is only valid on a screenshot step`, EXIT.USAGE);
       validateAnnotations(s.annotations, `Step ${i} annotations`);
+    }
+    if (s.allowBlank !== undefined) {
+      if (s.action !== 'screenshot') throw new CliError('USAGE', `Step ${i} (${s.action}): "allowBlank" is only valid on a screenshot step`, EXIT.USAGE);
+      if (typeof s.allowBlank !== 'boolean') throw new CliError('USAGE', `Step ${i} (screenshot): "allowBlank" must be a boolean`, EXIT.USAGE);
     }
   });
   return steps;
@@ -185,6 +193,9 @@ async function runSteps(browser, args, steps, secrets, { timeout, outDir, vp, wa
     }
 
     const results = [];
+    // True once a step may have changed the page (open drawer, hover, typed text): a blank retake then repaints this tab in place
+    // instead of reloading. Unknown state counts as changed: with no --url the tab comes from an earlier call.
+    let mutatedSinceNav = !args.url;
     // Evidence gathered so far is attached to every failure, so a failed probe never wipes out earlier console errors.
     const fail = async (label, e, extra = {}) => {
       const timedOut = e && e.name === 'TimeoutError';
@@ -205,6 +216,7 @@ async function runSteps(browser, args, steps, secrets, { timeout, outDir, vp, wa
       try {
         const nav = await gotoStable(page, args.url, { timeout });
         results.push({ step: -1, action: 'goto(--url)', status: nav.status, url: nav.finalUrl });
+        mutatedSinceNav = false;
       } catch (e) {
         throw await fail('--url navigation', e, { failedStep: -1 });
       }
@@ -218,6 +230,7 @@ async function runSteps(browser, args, steps, secrets, { timeout, outDir, vp, wa
           case 'goto': {
             const nav = await gotoStable(page, need(s, i, 'url'), { timeout });
             Object.assign(r, { status: nav.status, url: nav.finalUrl });
+            mutatedSinceNav = false;
             break;
           }
           case 'click': {
@@ -229,11 +242,13 @@ async function runSteps(browser, args, steps, secrets, { timeout, outDir, vp, wa
               await el.click();
             }
             await settle(page);
+            mutatedSinceNav = true;
             break;
           }
           case 'hover': {
             await waitForSelector(page, need(s, i, 'selector'), timeout, { visible: true });
             await page.hover(s.selector);
+            mutatedSinceNav = true;
             break;
           }
           case 'type': {
@@ -245,17 +260,20 @@ async function runSteps(browser, args, steps, secrets, { timeout, outDir, vp, wa
             } else {
               await el.type(String(need(s, i, 'text')));
             }
+            mutatedSinceNav = true;
             break;
           }
           case 'press':
             await page.keyboard.press(need(s, i, 'key'));
             await settle(page);
+            mutatedSinceNav = true;
             break;
           case 'select': {
             await waitForSelector(page, need(s, i, 'selector'), timeout);
             const chosen = await page.select(s.selector, String(need(s, i, 'value')));
             if (chosen.length === 0) throw new CliError('ELEMENT_NOT_FOUND', `Option "${s.value}" not found in ${s.selector}`, EXIT.ELEMENT);
             await settle(page);
+            mutatedSinceNav = true;
             break;
           }
           case 'wait_for':
@@ -297,20 +315,64 @@ async function runSteps(browser, args, steps, secrets, { timeout, outDir, vp, wa
             if (!page.url().includes(String(need(s, i, 'contains')))) throw new CliError('ASSERTION_FAILED', `URL "${page.url()}" does not contain "${s.contains}"`, EXIT.ASSERT);
             break;
           case 'screenshot': {
-            await freezeAnimations(page);
-            const file = path.join(outDir, `${String(need(s, i, 'name')).replace(/[^a-zA-Z0-9._-]/g, '-')}.png`);
-            let applied;
-            if (s.selector !== undefined) {
-              const el = await waitForSelector(page, s.selector, timeout, { visible: true });
-              await el.evaluate((e) => e.scrollIntoView({ block: 'center', inline: 'center' }));
-              ({ annotations: applied } = await withAnnotations(page, s.annotations, { target: el }, () => el.screenshot({ path: file })));
-              r.selector = s.selector;
-            } else {
-              ({ annotations: applied } = await withAnnotations(page, s.annotations, { fullPage: s.fullPage === true }, () => page.screenshot({ path: file, fullPage: s.fullPage === true })));
-              if (s.fullPage === true) r.fullPage = true;
+            const safeName = String(need(s, i, 'name')).replace(/[^a-zA-Z0-9._-]/g, '-');
+            const file = path.join(outDir, `${safeName}.png`);
+            const fullPage = s.fullPage === true;
+            // The blank check runs on the tight unannotated capture, before any overlay is drawn.
+            const takeOnce = async (target) => {
+              await freezeAnimations(target);
+              let el = null;
+              if (s.selector !== undefined) {
+                el = await waitForSelector(target, s.selector, timeout, { visible: true });
+                await el.evaluate((e) => e.scrollIntoView({ block: 'center', inline: 'center' }));
+              }
+              const shoot = (opts) => (el ? el.screenshot(opts) : target.screenshot({ ...opts, fullPage }));
+              const annotated = () => withAnnotations(target, s.annotations, el ? { target: el } : { fullPage }, () => shoot({ path: file }));
+              if (s.allowBlank) return { blank: false, applied: (await annotated()).annotations };
+              const dom = await probeDomContent(target, el, { fullPage });
+              const withNotes = Array.isArray(s.annotations) && s.annotations.length > 0;
+              const rawBuf = Buffer.from(await shoot(withNotes ? {} : { path: file }));
+              const check = checkBlank(rawBuf, dom);
+              if (check.blank) {
+                fs.rmSync(file, { force: true });
+                return { blank: true, rawBuf, check };
+              }
+              return { blank: false, applied: withNotes ? (await annotated()).annotations : undefined };
+            };
+            let res = await takeOnce(page);
+            let retake;
+            if (res.blank) {
+              const vpStr = `${vp.width}x${vp.height}`;
+              const prefix = allocateBlankPrefix(path.join(outDir, 'blank'), blankStem(safeName, vpStr));
+              const retakeMode = mutatedSinceNav ? 'repaint-in-place' : 'fresh-tab';
+              const meta = (check) => ({ script: 'interact.js', maxTries: 2, retakeMode, url: page.url(), finalUrl: page.url(), viewport: vpStr, name: safeName, selector: s.selector, fullPage, check });
+              const art1 = saveBlankArtifact(outDir, prefix, 1, res.rawBuf, meta(res.check));
+              if (retakeMode === 'fresh-tab') {
+                const retakePage = await freshPage(context || browser, vp);
+                try {
+                  await gotoStable(retakePage, page.url(), { timeout });
+                  res = await takeOnce(retakePage);
+                } finally {
+                  await retakePage.close().catch(() => {});
+                }
+              } else {
+                await page.evaluate(() => { window.scrollTo(0, 0); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); });
+                await page.evaluate(() => (document.fonts ? document.fonts.ready.then(() => true) : true));
+                await settle(page);
+                res = await takeOnce(page);
+              }
+              if (res.blank) {
+                const art2 = saveBlankArtifact(outDir, prefix, 2, res.rawBuf, meta(res.check));
+                fs.rmSync(file, { force: true });
+                throw new CliError('BLANK_CAPTURE', `Screenshot "${s.name}" stayed blank after 2 tries (${res.check.reason})`, EXIT.BLANK, { name: s.name, viewport: vpStr, tries: 2, retakeMode, traces: [art1.jsonPath, art2.jsonPath], pngs: [art1.pngPath, art2.pngPath] });
+              }
+              retake = { tries: 2, recovered: true, mode: retakeMode, blankTry1: art1.jsonPath };
             }
+            if (s.selector !== undefined) r.selector = s.selector;
+            else if (fullPage) r.fullPage = true;
             r.file = fileInfo(file);
-            if (applied) r.annotations = applied;
+            if (res.applied) r.annotations = res.applied;
+            if (retake) r.retake = retake;
             break;
           }
           default:

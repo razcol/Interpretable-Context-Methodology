@@ -94,6 +94,9 @@ A section not on the page (`ELEMENT_NOT_FOUND`) means the CMS page does not incl
 
 A `TIMEOUT` (exit 5) is not FAIL. Repeat the call once with a larger `--timeout` (for example `240000`). If it times out again, the row is NOT VERIFIED with "timeout at <N> ms".
 
+A `BLANK_CAPTURE` (exit 12) means `screenshot.js` or `interact.js` already retried once and the capture is still blank. Both blank PNGs and redacted trace JSON are under `$R/shots/blank/` (never top-level `$R/shots/`). Open the trace and the PNGs. Never pass `allowBlank` or `--allow-blank` to hide a broken render.
+If it stays blank, the row is NOT VERIFIED with "blank capture (exit 12)" and the trace path.
+
 ## Pages behind a login
 
 Read the root's row in `<data-root>/workspaces/ticket-execution/repos.md` "Test logins". `L` is its steps file under `<data-root>/workspaces/ticket-execution/logins/`, and `S` is the secrets file that section names (`~/.config/ticket-execution/test-logins.env` by default). Do not open `S`. Each check is one call: a fresh context, the documented sign-in, then the row in the same tab.

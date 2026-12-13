@@ -3,7 +3,7 @@
 // Local pages only: http://localhost, http://127.0.0.1 or file://.
 // For each viewport: horizontal overflow of the page, the box of --selector, and a screenshot of it
 // (or of the viewport without --selector). Exit 11 when any viewport overflows.
-// Viewports load at the same time, each in its own fresh tab with the cache off (--concurrency, default 3, 1 to 6; headed browsers get 1).
+// Each viewport is its own fresh tab with the cache off; they load one after the other by default (--concurrency 1 to 6, default 1; 2 to 6 loads them at the same time; headed browsers get 1).
 // --ready CSS replaces the fixed network-idle wait (see screenshot.js).
 import path from 'node:path';
 import { parseArgs, run, withBrowser, freshPage, gotoStable, freezeAnimations, parseViewport, slugFromUrl, ensureDir, fileInfo, profileOf, timeoutOf, runsConcurrently, waitForSelector, concurrencyOf, readyOf, eachViewport, unwrapAll, CliError, EXIT, DEFAULT_OUT } from './lib.js';

@@ -3,17 +3,18 @@
 //    {"name":"row4","selector":".faq","annotations":[{"type":"box","selector":".faq h2","badge":4}]},
 //    {"name":"row5"}, {"name":"row6","fullPage":true,"viewports":["1440x900"]}]
 // Keys: name (required, file base), selector | fullPage:true (not both; neither = viewport shot), annotations (see annotate.js),
-// viewports (optional subset of --viewports). Anything else is a USAGE error. Output files: <name>__<W>x<H>[__full|__sel-<slug>].png
+// viewports (optional subset of --viewports), allowBlank (optional boolean: skip the blank-capture check for a legitimately solid element;
+// set it per shot here, not with the top-level --allow-blank). Anything else is a USAGE error. Output files: <name>__<W>x<H>[__full|__sel-<slug>].png
 import fs from 'node:fs';
 import { CliError, EXIT, parseViewport } from './lib.js';
 import { validateAnnotations } from './annotate.js';
 
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
-const KEYS = ['name', 'selector', 'fullPage', 'annotations', 'viewports'];
+const KEYS = ['name', 'selector', 'fullPage', 'annotations', 'viewports', 'allowBlank'];
 const MAX_SHOTS = 50;
 const MAX_BYTES = 256 * 1024;
-const CONFLICTS = ['selector', 'fullPage', 'name', 'annotations', 'annotationsFile'];
-const FLAG = { fullPage: '--full-page', annotationsFile: '--annotations-file' };
+const CONFLICTS = ['selector', 'fullPage', 'name', 'annotations', 'annotationsFile', 'allowBlank'];
+const FLAG = { fullPage: '--full-page', annotationsFile: '--annotations-file', allowBlank: '--allow-blank' };
 
 const usage = (msg, details) => new CliError('USAGE', msg, EXIT.USAGE, details);
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -66,6 +67,7 @@ export function loadShots(args, viewports) {
     if (s.selector !== undefined && (typeof s.selector !== 'string' || s.selector.trim() === '')) throw usage(`${where}: "selector" must be a non-empty string`);
     if (s.fullPage !== undefined && s.fullPage !== true) throw usage(`${where}: "fullPage" must be true when present`);
     if (s.selector !== undefined && s.fullPage) throw usage(`${where}: use either "selector" or "fullPage", not both`);
+    if (s.allowBlank !== undefined && typeof s.allowBlank !== 'boolean') throw usage(`${where}: "allowBlank" must be a boolean`);
     const annotations = s.annotations === undefined ? [] : validateAnnotations(s.annotations, `${where}.annotations`);
     let vps = keys;
     if (s.viewports !== undefined) {
@@ -82,6 +84,6 @@ export function loadShots(args, viewports) {
       if (seen.has(file)) throw usage(`${where}: would write ${file}, which another shot already writes`);
       seen.add(file);
     }
-    return { index: i, name: s.name, ...(s.selector ? { selector: s.selector } : {}), ...(s.fullPage ? { fullPage: true } : {}), annotations, viewports: vps };
+    return { index: i, name: s.name, ...(s.selector ? { selector: s.selector } : {}), ...(s.fullPage ? { fullPage: true } : {}), annotations, viewports: vps, ...(s.allowBlank ? { allowBlank: true } : {}) };
   });
 }

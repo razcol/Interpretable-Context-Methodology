@@ -13,6 +13,7 @@
 | `ELEMENT_NOT_FOUND` | Selector wrong or element appears late | Run `snapshot.js --mode dom`, fix the selector, or raise `--timeout` |
 | Screenshot differs between runs | Live content, random data, lazy images | Use `--selector`, `--wait-for`, or a tolerance via `diff.js --max-diff-ratio` |
 | `networkSettled: false` | Page keeps polling | Normal for chatty pages. Add `--wait-for` on a stable element, or `--ready` to wait for it instead of the network |
-| `TIMEOUT` only since viewports load at the same time | Concurrent loads on a slow dev server take longer each, even past the 60000 ms default | A larger `--timeout`, or `--concurrency 1` (see `one-render.md`) |
+| `TIMEOUT` with `--concurrency 2` or more | Parallel loading is opt-in; concurrent loads on a slow dev server take longer each, even past the 60000 ms default | A larger `--timeout`, or drop back to the default `--concurrency 1` (see `one-render.md`) |
+| `BLANK_CAPTURE` (exit 12) | The element has content but rendered flat after one retake | Open the PNGs and trace JSON in `<out-dir>/blank/`; fix the page or wait (`--ready`). `--allow-blank` / `allowBlank: true` is only for an element that is solid on purpose |
 | Cookies gone after restart | Session cookies, or an unclean shutdown | Use `browser.js stop` (graceful), not kill. Persistent cookies survive |
 | Headed window does not appear | WSLg not available | Check `echo $DISPLAY`. Use headless |

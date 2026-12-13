@@ -1,6 +1,8 @@
 // Fixture server for the one-render tests. Usage: node fixtures/render-serve.js PORT
 // GET /render?delay=MS (up to 40000)&late=MS&poll=MS[&hidden=1][&img=MS]  page whose body reads window.innerWidth at parse time, cached for an hour if a client lets it
 //   late inserts #late after MS (display:none with hidden=1; holding an image that takes img ms with img=MS); poll keeps one request open
+// GET /render?blankfirst=N              adds #target (60px, #171717 background); its text is the same colour (invisible) for the first N /render requests since /reset, then white
+// GET /render?solid=1                   adds #solid (text in its own background colour: a blank element) and #decorative (a blue block with no content)
 // GET /asset.css                        stylesheet, cached for an hour if a client lets it
 // GET /slow.png?ms=MS                  a 1x1 PNG after MS
 // GET /poll?ms=MS                       holds a request open (keeps the network busy)
@@ -13,12 +15,12 @@ if (!Number.isInteger(port) || port < 1024) {
   console.error('usage: node fixtures/render-serve.js PORT');
   process.exit(1);
 }
-const state = { requests: [], beacons: [], counts: { render: 0, asset: 0 }, maxInFlight: { render: 0 } };
+const state = { requests: [], beacons: [], counts: { render: 0, asset: 0 }, maxInFlight: { render: 0 }, blankCount: 0 };
 let renderInFlight = 0;
 const clamp = (v, max) => Math.min(Math.max(Number(v) || 0, 0), max);
-const reset = () => Object.assign(state, { requests: [], beacons: [], counts: { render: 0, asset: 0 }, maxInFlight: { render: 0 } });
+const reset = () => Object.assign(state, { requests: [], beacons: [], counts: { render: 0, asset: 0 }, maxInFlight: { render: 0 }, blankCount: 0 });
 
-const page = (late, poll, hidden, img) => `<!doctype html>
+const page = (late, poll, hidden, img, { blankFirst = 0, isBlank = false, solid = false } = {}) => `<!doctype html>
 <html><head><meta charset="utf-8"><title>render fixture</title>
 <link rel="stylesheet" href="/asset.css?v=1">
 <style>
@@ -35,7 +37,10 @@ const page = (late, poll, hidden, img) => `<!doctype html>
 <script>document.getElementById('w').textContent = String(window.innerWidth);</script>
 <div id="b">b</div>
 <div id="tall">tall</div>
-<div id="c">c</div>
+<div id="c">c</div>${blankFirst > 0 ? `
+<div id="target" style="height:60px;background:#171717;color:${isBlank ? '#171717' : '#ffffff'}">target text</div>` : ''}${solid ? `
+<div id="solid" style="height:60px;background:#171717;color:#171717">solid</div>
+<div id="decorative" style="height:40px;background:#2563eb"></div>` : ''}
 <script>
   addEventListener('scroll', () => document.getElementById('a').classList.toggle('scrolled', scrollY > 0));
   addEventListener('load', () => {
@@ -68,11 +73,14 @@ http
     state.requests.push(rec);
     if (u.pathname === '/render') {
       state.counts.render++;
+      const blankFirst = clamp(u.searchParams.get('blankfirst'), 10);
+      const solid = u.searchParams.get('solid') === '1';
+      const isBlank = blankFirst > 0 && ++state.blankCount <= blankFirst;
       state.maxInFlight.render = Math.max(state.maxInFlight.render, ++renderInFlight);
       res.on('close', () => { renderInFlight--; });
       return setTimeout(() => {
         res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'max-age=3600' });
-        res.end(page(clamp(u.searchParams.get('late'), 10000), clamp(u.searchParams.get('poll'), 20000), u.searchParams.get('hidden') === '1', clamp(u.searchParams.get('img'), 10000)));
+        res.end(page(clamp(u.searchParams.get('late'), 10000), clamp(u.searchParams.get('poll'), 20000), u.searchParams.get('hidden') === '1', clamp(u.searchParams.get('img'), 10000), { blankFirst, isBlank, solid }));
       }, clamp(u.searchParams.get('delay'), 40000));
     }
     if (u.pathname === '/asset.css') {

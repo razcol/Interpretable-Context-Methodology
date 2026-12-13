@@ -83,6 +83,9 @@ node $B/scripts/interact.js --profile <p> --fresh-context --viewport <W>x<H> --t
 
 Open at least one screenshot per page to confirm it shows the page and not a login wall, an error overlay or a blank screen. When it does not, the row is "Not captured" with what the screenshot shows (a bad baseline misleads stage 05 more than a missing one).
 
+A `BLANK_CAPTURE` (exit 12) means the capture was retried once and is still blank. Both blank PNGs and redacted trace JSON are saved under `$R/shots/blank/`.
+The row is "Not captured: blank capture (exit 12)" naming the trace path. Never pass `allowBlank` or `--allow-blank` to force a baseline.
+
 ## Finish
 
 ```bash
