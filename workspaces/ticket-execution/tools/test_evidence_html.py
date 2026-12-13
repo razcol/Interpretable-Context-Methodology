@@ -695,7 +695,7 @@ class BaselineCli(unittest.TestCase):
         self.assertEqual(out["afterCount"], 1)
         self.assertEqual(out["skipped"], 4)
         self.assertEqual(set(out), {"ok", "html", "wslPath", "beforeCount", "afterCount",
-                                    "baselineCount", "skipped", "framingMismatch", "checklist"})
+                                    "baselineCount", "mockCount", "skipped", "framingMismatch", "checklist"})
 
     def test_non_row_names_go_to_other_files(self):
         out, text = self.render_run(baseline=[("row1__1440x900.png", PNG), ("notes.png", PNG)],
@@ -754,6 +754,80 @@ class BaselineCli(unittest.TestCase):
             text = Path(out["html"]).read_text(encoding="utf-8")
             self.assertIn("<title>ABC-1 evidence</title>", text)
             self.assertIn("<h1>ABC-1: evidence</h1>", text)
+
+
+PRIMARY_STRAY_MOCK_REPORT = """# ABC-1 verify
+
+""" + MOCK_HEADER + """| 1 | change | A | screenshot 1440 | PASS | v1 | ok |
+| 2 | change | B | screenshot 1440 | PASS (mock) | v1 | stray |
+| 3 | change | C | screenshot 1440 | NOT VERIFIED | v1 | no data |
+"""
+
+MOCK_SHOT_REPORT = MOCK_REPORT.replace("| 2 | change | B |", "| 10 | change | B |").replace(
+    "| 3 | change | C | screenshot 1440 | FAIL (mock)", "| 11 | change | C | screenshot 1440 | FAIL (mock)")
+
+
+class MockShots(unittest.TestCase):
+    """W7: shots/mock images are embedded in the mock pass, with PASS (mock) and FAIL (mock) badges of their own."""
+
+    def render_run(self, report=MOCK_REPORT, **kw):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = make_run(tmp, report=report, **kw)
+            code, out = run_main([str(run)])
+            self.assertEqual(code, 0)
+            return out, Path(out["html"]).read_text()
+
+    def test_mock_shots_embedded_and_not_in_other(self):
+        shot = png(1440, 900, b"mock10")
+        out, text = self.render_run(MOCK_SHOT_REPORT, after=[("row1__1440x900.png", PNG), ("mock/row10__1440x900.png", shot),
+                                                              ("mock/row11__375x812.png", png(375, 812, b"m11"))])
+        self.assertEqual(out["mockCount"], 2)
+        self.assertEqual(out["afterCount"], 1)
+        self.assertIn("data:image/png;base64," + base64.b64encode(shot).decode(), text)
+        mock_part = text.split("Mock pass (temporary override", 1)[1]
+        self.assertIn("Mock screenshots (2)", mock_part)
+        self.assertIn("05-verify/shots/mock/row10__1440x900.png", mock_part)
+        self.assertIn('<span class="PASS-MOCK">PASS (mock)</span> <span>1440x900</span>', mock_part)
+        self.assertIn('<span class="FAIL-MOCK">FAIL (mock)</span> <span>375x812</span>', mock_part)
+        self.assertNotIn("Other files (not compared)", text)
+        self.assertEqual(text.count("<img "), 3)
+
+    def test_mock_shot_order_and_skipped(self):
+        out, text = self.render_run(MOCK_SHOT_REPORT, after=[
+            ("mock/row11__1440x900.png", PNG), ("mock/row10__1440x900.png", PNG), ("mock/row2__1440x900.png", PNG),
+            ("mock/bad.png", b"not an image")])
+        self.assertEqual((out["mockCount"], out["skipped"]), (3, 1))
+        names = re.findall(r"05-verify/shots/mock/(row\d+)__", text)
+        self.assertEqual(names, ["row2", "row10", "row11"])
+        self.assertIn("no mock row", text)
+
+    def test_nested_below_mock_still_listed_as_other(self):
+        out, text = self.render_run(MOCK_SHOT_REPORT, after=[("mock/row10__1440x900.png", PNG), ("mock/full/row10__1440x900.png", PNG)])
+        self.assertEqual(out["mockCount"], 1)
+        self.assertIn("Other files (not compared): 1", text)
+        self.assertIn("05-verify/shots/mock/full/row10__1440x900.png", text)
+
+    def test_mock_shots_without_mock_table_still_shown(self):
+        out, text = self.render_run(REPORT, after=[("mock/row10__1440x900.png", PNG)])
+        self.assertEqual(out["mockCount"], 1)
+        self.assertIn("Mock pass screenshots", text)
+        self.assertNotIn("Other files (not compared)", text)
+
+    def test_primary_table_strict_pass_ignores_pass_mock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rows, counts = evidence_html.parse_checklist(write_report(tmp, PRIMARY_STRAY_MOCK_REPORT))
+        self.assertEqual(counts, {"pass": 1, "fail": 0, "notVerified": 1})
+        self.assertEqual([r["status"] for r in rows], ["PASS", "PASS (mock)", "NOT VERIFIED"])
+
+    def test_mock_pass_distinct_badges(self):
+        out, text = self.render_run(MOCK_REPORT)
+        self.assertIn('<td class="s PASS-MOCK">PASS (mock)</td>', text)
+        self.assertIn('<td class="s FAIL-MOCK">FAIL (mock)</td>', text)
+        self.assertIn('<td class="s PASS">PASS</td>', text)
+        self.assertIn(".PASS-MOCK{", text)
+        self.assertEqual(out["checklist"]["pass"], 1)
+        self.assertEqual(out["checklist"]["laterPasses"][0]["pass"], 1)
+        self.assertEqual(out["checklist"]["laterPasses"][0]["fail"], 1)
 
 
 if __name__ == "__main__":

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Tests for intake.py, review_urls.py, dev_server.py, write_record.py, extra_lint.py and version_snapshot.py. Run: python3 tools/test_tools.py"""
+"""Tests for intake.py, review_urls.py, dev_server.py, write_record.py, extra_lint.py, version_snapshot.py, reverify_scope.py and harness_guard.py. Run: python3 tools/test_tools.py"""
 
 import argparse
 import contextlib
+import http.server
 import io
 import json
 import os
@@ -11,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -1518,6 +1520,227 @@ class VersionSnapshotTests(unittest.TestCase):
             self.assertNotIn(rel, listed)
 
 
+class HarnessGuardTests(unittest.TestCase):
+    """harness_guard.py: manifest before creation, remove with rmdir only, crash recovery, route 404 check."""
+    RUN = "ABC-3"
+    FILE = "code/pages/zz-harness.js"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.repo = Path(self.tmp, "repo")
+        self.repo.mkdir()
+        make_repo(self.repo)
+        self.git("config", "user.email", "t@t")
+        self.git("config", "user.name", "t")
+        self.run_dir = Path(self.tmp, "runs", self.RUN)
+        (self.run_dir / "05-verify").mkdir(parents=True)
+        self.manifest = self.run_dir / "05-verify" / "harness-manifest.json"
+        self.tree = self.snap_tree()
+
+    def git(self, *a):
+        return subprocess.run(["git", "-C", self.repo, *a], check=True, capture_output=True, text=True).stdout.strip()
+
+    def snap_tree(self):
+        res = subprocess.run([sys.executable, str(HERE / "version_snapshot.py"), "take", "--work-tree", str(self.repo),
+                              "--run", self.RUN, "--run-dir", str(self.run_dir)], capture_output=True, text=True)
+        return json.loads(res.stdout)["tree"]
+
+    def hg(self, command, *extra):
+        res = subprocess.run([sys.executable, str(HERE / "harness_guard.py"), command, *map(str, extra)],
+                             capture_output=True, text=True)
+        return res.returncode, json.loads(res.stdout)
+
+    def prepare(self, *extra, route="/zz-harness/", files=(FILE,)):
+        args = ["--work-tree", self.repo, "--app-root", self.repo / "code", "--run-dir", self.run_dir, "--route", route]
+        for f in files:
+            args += ["--file", f]
+        return self.hg("prepare", *args, *extra)
+
+    def remove(self, *extra):
+        return self.hg("remove", "--work-tree", self.repo, "--run", self.RUN, "--run-dir", self.run_dir, *extra)
+
+    def create(self, rel=FILE, text="export default 1;\n"):
+        p = Path(self.repo, rel)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+
+    def test_prepare_writes_manifest_and_records_created_dirs(self):
+        code, data = self.prepare()
+        self.assertEqual((code, data["createdDirs"], data["files"]), (0, ["code/pages"], [self.FILE]))
+        saved = json.loads(self.manifest.read_text())
+        self.assertEqual((saved["route"], saved["files"], saved["createdDirs"], saved["version"]),
+                         ("/zz-harness/", [self.FILE], ["code/pages"], 1))
+        self.assertFalse(Path(self.repo, "code", "pages").exists())
+        self.manifest.unlink()
+        Path(self.repo, "code", "pages").mkdir()
+        code, data = self.prepare()
+        self.assertEqual((code, data["createdDirs"]), (0, []))
+
+    def test_prepare_records_deepest_dir_first_and_normalizes_route(self):
+        code, data = self.prepare(route="/zz-harness", files=("code/pages/a/b/zz.js",))
+        self.assertEqual((code, data["route"], data["createdDirs"]), (0, "/zz-harness/", ["code/pages/a/b", "code/pages/a", "code/pages"]))
+
+    def test_prepare_refuses_existing_or_tracked_or_bad_route(self):
+        for route in ("/Zz-Harness/", "/zz_harness/", "/@slot/", "/a/../b/", "zz-harness", "/"):
+            code, data = self.prepare(route=route)
+            self.assertEqual(code, 2, route)
+            self.assertFalse(self.manifest.exists())
+        self.create("code/pages/zz-harness.js")
+        self.assertEqual(self.prepare()[0], 2)
+        os.unlink(Path(self.repo, self.FILE))
+        self.assertEqual(self.prepare(files=("code/app/components/Unused.js",))[0], 2)
+        self.assertEqual(self.prepare(files=("code/app/../../outside.js",))[0], 2)
+        self.assertEqual(self.prepare(files=("/etc/zz.js",))[0], 2)
+        self.assertEqual(self.prepare(files=("code/AGENTS.md",))[0], 2)
+        self.assertEqual(self.prepare(files=("code/.next/zz.js",))[0], 2)
+        self.assertFalse(self.manifest.exists())
+        Path(self.run_dir, "05-verify", "dev-artifacts.txt").write_text("code/pages/zz-harness.js\n")
+        self.assertEqual(self.prepare()[0], 2)
+        Path(self.run_dir, "05-verify", "dev-artifacts.txt").unlink()
+        self.assertEqual(self.prepare()[0], 0)
+        code, data = self.prepare()
+        self.assertEqual(code, 2)
+        self.assertIn("already exists", data["error"])
+
+    def test_remove_deletes_files_and_empty_created_dir_and_verifies_tree(self):
+        self.prepare()
+        self.create()
+        self.assertNotEqual(self.snap_tree(), self.tree)
+        code, data = self.remove("--compare-tree", self.tree)
+        self.assertEqual((code, data["hadManifest"], data["treeEquals"]), (0, True, True))
+        self.assertEqual((data["removedFiles"], data["removedDirs"]), ([self.FILE], ["code/pages"]))
+        self.assertFalse(Path(self.repo, "code", "pages").exists())
+        self.assertFalse(self.manifest.exists())
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_remove_keeps_preexisting_pages_dir(self):
+        Path(self.repo, "code", "pages").mkdir()
+        self.prepare()
+        self.create()
+        code, data = self.remove("--compare-tree", self.tree)
+        self.assertEqual((code, data["removedDirs"]), (0, []))
+        self.assertTrue(Path(self.repo, "code", "pages").is_dir())
+
+    def test_remove_crash_recovery_without_compare_tree(self):
+        """Crash after the file was created: manifest, file and empty pages/ remain; the next remove cleans all."""
+        self.prepare()
+        self.create()
+        self.assertEqual(self.hg("status", "--run-dir", self.run_dir)[0], 3)
+        code, data = self.remove()
+        self.assertEqual((code, data["treeEquals"]), (0, None))
+        self.assertEqual(self.hg("status", "--run-dir", self.run_dir)[0], 0)
+        self.assertFalse(Path(self.repo, "code", "pages").exists())
+        self.assertFalse(self.manifest.exists())
+
+    def test_remove_crash_before_file_creation_only_deletes_manifest(self):
+        self.prepare()
+        code, data = self.remove("--compare-tree", self.tree)
+        self.assertEqual((code, data["removedFiles"], data["treeEquals"]), (0, [], True))
+        self.assertFalse(self.manifest.exists())
+
+    def test_remove_refuses_non_empty_created_dir_and_blocks(self):
+        self.prepare()
+        self.create()
+        self.create("code/pages/keep-me.js", "user file\n")
+        code, data = self.remove()
+        self.assertEqual(code, 3)
+        self.assertEqual(data["blocked"], "harness not removed")
+        self.assertEqual(data["failedDirs"], ["code/pages"])
+        self.assertTrue(Path(self.repo, "code/pages/keep-me.js").exists())
+        self.assertFalse(Path(self.repo, self.FILE).exists())
+        self.assertTrue(self.manifest.exists())
+
+    def test_remove_blocks_when_tree_still_dirty(self):
+        self.prepare()
+        self.create()
+        Path(self.repo, "code/app/components/Unused.js").write_text("export default 2;\n")
+        code, data = self.remove("--compare-tree", self.tree)
+        self.assertEqual((code, data["blocked"], data["treeEquals"]), (3, "harness not removed", False))
+        self.assertTrue(self.manifest.exists())
+        self.assertFalse(Path(self.repo, self.FILE).exists())
+
+    def test_remove_blocks_when_a_manifest_path_leaked_into_dev_artifacts(self):
+        self.prepare()
+        self.create()
+        Path(self.run_dir, "05-verify", "dev-artifacts.txt").write_text(self.FILE + "\n")
+        code, data = self.remove()
+        self.assertEqual((code, data["blocked"]), (3, "harness not removed"))
+        self.assertIn("dev-artifacts", data["error"])
+        self.assertTrue(self.manifest.exists())
+
+    def test_remove_never_touches_paths_outside_the_work_tree(self):
+        outside = Path(self.tmp, "outside.txt")
+        outside.write_text("keep\n")
+        self.manifest.write_text(json.dumps({"version": 1, "files": ["../outside.txt", "/etc/hostname"], "createdDirs": []}))
+        code, data = self.remove()
+        self.assertEqual((code, data["blocked"]), (3, "harness not removed"))
+        self.assertTrue(outside.exists())
+
+    def test_remove_idempotent_without_manifest(self):
+        code, data = self.remove()
+        self.assertEqual((code, data["hadManifest"], data["removedFiles"], data["removedDirs"]), (0, False, [], []))
+        self.assertEqual(self.remove("--compare-tree", self.tree)[0], 0)
+
+    def serve(self, routes):
+        """A local server answering {path: (status, headers)}; 404 for everything else."""
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                status, headers = routes.get(self.path, (404, {}))
+                self.send_response(status)
+                for k, v in headers.items():
+                    self.send_header(k, v)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server.server_address[1]
+
+    def test_verify_gone_404_and_200_failure(self):
+        port = self.serve({"/zz-harness/": (200, {}), "/gone/": (404, {}), "/zz-redirect": (308, {"Location": "/zz-redirect/"})})
+        code, data = self.hg("verify-gone", "--port", port, "--route", "/gone/")
+        self.assertEqual((code, data["httpStatus"], data["compileErrors"]), (0, 404, []))
+        code, data = self.hg("verify-gone", "--port", port, "--route", "/zz-harness/")
+        self.assertEqual((code, data["blocked"], data["httpStatus"]), (3, "harness not removed", 200))
+        code, data = self.hg("verify-gone", "--port", port, "--route", "/zz-redirect")
+        self.assertEqual((code, data["httpStatus"]), (0, 404))
+
+    def test_verify_gone_308_then_404(self):
+        port = self.serve({"/zz-harness": (308, {"Location": "/zz-harness/"})})
+        self.assertEqual(self.hg("verify-gone", "--port", port, "--route", "/zz-harness/")[0], 0)
+
+    def test_verify_gone_scans_log_since_last_start_line(self):
+        port = self.serve({})
+        log = Path(self.tmp, "dev-server.log")
+        log.write_text("$ PORT=3000 npm run dev\n Error: Module not found in zz-harness.js\n"
+                       "$ PORT=3000 npm run dev\n ready\n")
+        code, data = self.hg("verify-gone", "--port", port, "--route", "/zz-harness/", "--log", log, "--file", self.FILE)
+        self.assertEqual((code, data["compileErrors"]), (0, []))
+        log.write_text("$ PORT=3000 npm run dev\n x Syntax error: ./code/pages/zz-harness.js\n")
+        code, data = self.hg("verify-gone", "--port", port, "--route", "/zz-harness/", "--log", log, "--file", self.FILE)
+        self.assertEqual((code, data["blocked"], len(data["compileErrors"])), (3, "harness not removed", 1))
+
+    def test_verify_gone_no_answer_blocks(self):
+        code, data = self.hg("verify-gone", "--port", 1, "--route", "/zz-harness/", "--timeout", 2)
+        self.assertEqual((code, data["blocked"], data["httpStatus"]), (3, "harness not removed", None))
+
+    def test_dev_server_never_records_manifest_file_as_dev_artifact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "harness-manifest.json").write_text(json.dumps({"files": [self.FILE]}))
+            listed = Path(tmp, "dev-artifacts.txt")
+            code, data, _, _ = UpStartTests().up(tmp, [FakeProc([None])], ["ready\n"],
+                                                 after={"?? " + self.FILE, "?? code/next-env.d.ts"})
+            self.assertEqual((code, data["devArtifacts"]), (0, ["code/next-env.d.ts"]))
+            self.assertEqual(listed.read_text(), "code/next-env.d.ts\n")
+            self.assertNotIn("zz-harness", Path(tmp, "s.json").read_text())
+
+
 class ReverifyScopeTests(unittest.TestCase):
     """reverify_scope.py on a tiny Next app: /a uses Button (through the @/ alias), /b uses Card."""
     RUN = "ABC-2"
@@ -1656,6 +1879,28 @@ class ReverifyScopeTests(unittest.TestCase):
         self.files["plan.md"].write_text(self.PLAN.replace("`/b`", "`/missing`"))
         self.write("code/app/components/Button.tsx", "export default 3;\n")
         self.assert_all(self.scope(), "maps to 0 routes")
+
+    def test_pass_mock_in_primary_never_carried(self):
+        self.files["report.md"].write_text(self.REPORT.replace("| PASS | v1 | y |", "| PASS (mock) | v1 | y |"))
+        self.write("code/app/components/Button.tsx", "export default 3;\n")
+        data = self.scope()
+        self.assertEqual((data["rerun"], data["carried"]), ([1, 2], []))
+        for odd in ("PASS (mock)", "PASSED", "PASS*", "pass", "PASS (mock) "):
+            self.files["report.md"].write_text(self.REPORT.replace("| PASS | v1 | y |", f"| {odd} | v1 | y |"))
+            self.assertEqual(self.scope()["carried"], [], odd)
+
+    def test_exact_pass_carried_and_mock_table_ignored(self):
+        mock_table = ("\n## Mock pass (temporary override, reverted)\n\n| # | Kind | Line | Check | Result | Verified at | Evidence |\n"
+                      "|---|------|------|-------|--------|-------------|----------|\n"
+                      "| 1 | change | Button shows | screenshot | PASS (mock) | v1 | z |\n")
+        report = self.REPORT.replace("| 1 | change | Button shows | screenshot | PASS |", "| 1 | change | Button shows | screenshot | NOT VERIFIED |")
+        self.files["report.md"].write_text(report + mock_table)
+        self.write("code/app/components/Shared.tsx", "export default 2;\n")
+        data = self.scope()
+        self.assertEqual((data["rerun"], data["carried"]), ([1], [{"row": 2, "from": "v1"}]))
+        self.files["report.md"].write_text(self.REPORT.replace("| PASS | v1 | x |", "|  PASS  | v1 | x |"))
+        self.write("code/app/components/Card.tsx", "export default 3;\n")
+        self.assertEqual(self.scope(frm="v2", to="v3")["carried"], [{"row": 1, "from": "v1"}])
 
     def test_login_route_closure_is_in_every_row(self):
         self.write("code/app/(auth)/login/page.tsx", "import Shared from '@/components/Shared';\n")

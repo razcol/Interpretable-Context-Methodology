@@ -8,6 +8,7 @@ Reads from the run folder:
   01-intake/attachments/*   ticket images (also images directly in 01-intake/)
   03b-baseline/shots/       Before (Baseline) screenshots, when present
   05-verify/shots/          verification screenshots, the Annotated After (png, jpg, jpeg, webp, gif)
+  05-verify/shots/mock/     mock pass screenshots, embedded in the mock pass section (never paired or "Other files")
   05-verify/verify-report.md  checklist rows (PASS, FAIL, NOT VERIFIED), when present
 
 Only the files directly in the two shots folders are evidence. A subfolder (for
@@ -30,7 +31,8 @@ never count. Tables before the first heading that contains "supplementary", "moc
 or "pass 2" are the primary pass; each such heading starts a later pass with its own
 counts. A later pass whose heading contains "mock pass" is the mock pass: its rows
 (PASS (mock), FAIL (mock)) count only there, never in the primary counts, and the page
-shows its own "Mock pass:" count line. The report's first "- result:" line is parsed
+shows its own "Mock pass:" count line. A stray PASS (mock) or FAIL (mock) row in the primary
+table is shown with its own badge and never counted as PASS or FAIL. The report's first "- result:" line is parsed
 too, and the page says so when it disagrees with the primary table counts.
 
 Only real images are embedded: the extension must be an image type, the first bytes
@@ -61,7 +63,7 @@ screenshot (ticket vs verified); leftovers get a card of their own.
 Prints one JSON object:
   {"ok": true, "html": "<linux path>", "wslPath": "\\\\wsl.localhost\\<distro>\\<path>",
    "beforeCount": N (ticket images), "afterCount": M (verified evidence shots),
-   "baselineCount": B (baseline evidence shots), "skipped": K,
+   "baselineCount": B (baseline evidence shots), "mockCount": C (embedded shots/mock images), "skipped": K,
    "framingMismatch": [stem, ...] (pairs whose Before and After pixel sizes differ),
    "checklist": {"pass", "fail", "notVerified" (primary table counts),
                  "reported": {"pass", "fail", "notVerified", "passMock", "failMock"} or null,
@@ -90,7 +92,7 @@ IMAGE_TYPES = {
     ".gif": "image/gif",
 }
 MAX_IMAGE_BYTES = 15 * 1024 * 1024
-STATUS_RE = re.compile(r"\b(NOT[ _-]VERIFIED|PASS(?:ED)?|FAIL(?:ED)?)\b", re.I)
+STATUS_RE = re.compile(r"\b((?:PASS|FAIL)\s*\(mock\)|NOT[ _-]VERIFIED\b|PASS(?:ED)?\b|FAIL(?:ED)?\b)", re.I)
 CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'"
 # screenshot.js --selector appends __sel-<slug>; it is accepted and ignored for pairing.
 SHOT_RE = re.compile(r"row(\d+)(?:-([a-z0-9]+(?:[-_][a-z0-9]+)*))?__(\d+)x(\d+)(?:__sel-[a-z0-9-]*)?", re.I)
@@ -154,6 +156,12 @@ def collect_after(run_dir):
     return list_images(Path(run_dir, "05-verify", "shots"), run_dir)
 
 
+def collect_mock_shots(run_dir):
+    """(images, skipped) directly in 05-verify/shots/mock/, sorted by row, variant and size."""
+    images, skipped = list_images(Path(run_dir, "05-verify", "shots", "mock"), run_dir)
+    return sorted(images, key=lambda p: (stem_key(p.stem), p.name)), skipped
+
+
 def shot_key(path):
     """(row, variant, width, height) from a name like row1__1440x900.png (or row1__1440x900__sel-<slug>.png), or None."""
     m = SHOT_RE.fullmatch(Path(path).stem)
@@ -200,14 +208,17 @@ def rel(path, run_dir):
 def collect_nested(run_dir):
     """Image paths below the two shots folders (shots/full/ and the like), sorted, run-relative.
 
-    They are listed on the page and never paired or embedded.
+    They are listed on the page and never paired or embedded. Images directly in
+    05-verify/shots/mock/ are left out: collect_mock_shots embeds them in the mock pass.
     """
     found = []
+    mock = Path(run_dir, "05-verify", "shots", "mock")
     for sub in (("03b-baseline", "shots"), ("05-verify", "shots")):
         folder = Path(run_dir, *sub)
         if folder.is_dir():
             found += [p for p in sorted(folder.rglob("*"))
-                      if p.suffix.lower() in IMAGE_TYPES and p.parent != folder and not p.is_dir()]
+                      if p.suffix.lower() in IMAGE_TYPES and p.parent != folder and p.parent != mock
+                      and not p.is_dir()]
     return [rel(p, run_dir) for p in found]
 
 
@@ -266,12 +277,15 @@ def normalize_status(word):
     word = word.upper()
     if word.startswith("NOT"):
         return "NOT VERIFIED"
-    return "PASS" if word.startswith("PASS") else "FAIL"
+    base = "PASS" if word.startswith("PASS") else "FAIL"
+    return f"{base} (mock)" if "(MOCK)" in word else base
 
 
 LATER_PASS_RE = re.compile(r"supplementary|mock|pass 2", re.I)
 HEADING_RE = re.compile(r"#{1,6}\s+(.*?)\s*#*\s*$")
 STATUS_KEYS = {"PASS": "pass", "FAIL": "fail", "NOT VERIFIED": "notVerified"}
+MOCK_KEYS = {"PASS (mock)": "pass", "FAIL (mock)": "fail"}
+STATUS_CLASS = {"PASS": "PASS", "FAIL": "FAIL", "PASS (mock)": "PASS-MOCK", "FAIL (mock)": "FAIL-MOCK"}
 
 
 def _cells(line):
@@ -296,7 +310,7 @@ def _scan(report_path):
     path = Path(report_path)
     if not path.is_file():
         return primary, passes
-    current = primary
+    current, plain = primary, False
     header = result_col = num_col = label_col = None
     in_fence = False
     for raw in path.read_text(errors="replace").splitlines():
@@ -313,6 +327,7 @@ def _scan(report_path):
             if m and LATER_PASS_RE.search(m.group(1)):
                 passes.append({"heading": m.group(1), "rows": []})
                 current = passes[-1]["rows"]
+                plain = "mock pass" not in m.group(1).lower()
             continue
         if header is None:
             header = _cells(line)
@@ -331,16 +346,24 @@ def _scan(report_path):
         text = " · ".join(cells).replace("**", "").replace("`", "")
         num = re.match(r"\d+", cells[num_col]) if num_col < len(cells) else None
         label = cells[label_col] if label_col is not None and label_col < len(cells) else ""
-        current.append({"status": normalize_status(m.group(1)), "text": re.sub(r"\s+", " ", text).strip(),
+        status = normalize_status(m.group(1))
+        if plain and status in MOCK_KEYS:
+            status = status.split()[0]  # a supplementary pass keeps its PASS (mock) rows as plain PASS/FAIL
+        current.append({"status": status, "text": re.sub(r"\s+", " ", text).strip(),
                         "num": int(num.group()) if num else None,
                         "label": re.sub(r"\s+", " ", label.replace("**", "").replace("`", "")).strip()})
     return primary, passes
 
 
-def count_rows(rows):
+def count_rows(rows, mock=False):
+    """Counts of PASS, FAIL and NOT VERIFIED rows. PASS (mock) and FAIL (mock) count only when mock is true."""
     counts = {"pass": 0, "fail": 0, "notVerified": 0}
     for r in rows:
-        counts[STATUS_KEYS[r["status"]]] += 1
+        if r["status"] in MOCK_KEYS:
+            if mock:
+                counts[MOCK_KEYS[r["status"]]] += 1
+        else:
+            counts[STATUS_KEYS[r["status"]]] += 1
     return counts
 
 
@@ -395,8 +418,8 @@ def report_summary(report_path, counts=None):
     primary, passes = _scan(report_path)
     counts = counts or count_rows(primary)
     reported = parse_result_line(report_path)
-    later = [{"heading": p["heading"], "mock": "mock pass" in p["heading"].lower(), **count_rows(p["rows"]),
-              "rows": p["rows"]} for p in passes]
+    later = [{"heading": p["heading"], "mock": "mock pass" in p["heading"].lower(),
+              **count_rows(p["rows"], mock="mock pass" in p["heading"].lower()), "rows": p["rows"]} for p in passes]
     disagree = reported is not None and any(reported[k] != counts[k] for k in STATUS_KEYS.values())
     return {"reported": reported, "laterPasses": later, "disagree": disagree}
 
@@ -483,7 +506,7 @@ def row_name(stem):
 
 
 def status_span(row):
-    cls = {"PASS": "PASS", "FAIL": "FAIL"}.get(row["status"], "NV")
+    cls = STATUS_CLASS.get(row["status"], "NV")
     return f'<span class="{cls}">{html.escape(row["status"])}</span>'
 
 
@@ -581,6 +604,31 @@ def build_pair_section(baseline, after, rows, run_dir):
     return parts, mismatch
 
 
+def build_mock_section(mock_shots, mock_rows, run_dir):
+    """HTML parts for the screenshots of 05-verify/shots/mock/, one captioned figure each, in a grid.
+
+    The caption names the row, its PASS (mock) or FAIL (mock) badge from the mock pass table (a
+    "no mock row" note when it has none), the pixel size and the run-relative path.
+    """
+    if not mock_shots:
+        return []
+    esc = html.escape
+    by_num = {}
+    for r in mock_rows:
+        if r["num"] is not None:
+            by_num.setdefault(r["num"], r)
+    figs = []
+    for p in mock_shots:
+        key = shot_key(p)
+        row = by_num.get(key[0]) if key else None
+        badge = status_span(row) if row else '<span class="NV">no mock row</span>'
+        figs.append(f'<figure><figcaption class="tag">{esc(row_name(p.stem))} {badge} '
+                    f'<span>{esc(size_text(image_size(p)))}</span></figcaption>'
+                    f'<img src="{data_uri(p)}" alt="Mock: {esc(p.name)}">'
+                    f'<figcaption class="name">{esc(rel(p, run_dir))}</figcaption></figure>')
+    return [f'<section class="card"><h3>Mock screenshots ({len(mock_shots)})</h3><div class="grid">{"".join(figs)}</div></section>']
+
+
 def build_ticket_cards(before, run_dir):
     return [f'<section class="card"><h3>Ticket #{i}</h3><div class="pair">'
             f'{figure(p, "Ticket", run_dir)}</div></section>' for i, p in enumerate(before, 1)]
@@ -605,6 +653,7 @@ figure img{max-width:100%;height:auto;border:1px solid #dfe1e6;border-radius:4px
 table{border-collapse:collapse;width:100%;background:#fff}td{border:1px solid #dfe1e6;padding:6px 10px;vertical-align:top}
 td.s{white-space:nowrap;font-weight:600;width:1%}
 .PASS{color:#1b7f3b}.FAIL{color:#c9372c}.NV{color:#b65c02}
+.PASS-MOCK{color:#1b6f7f;font-style:italic}.FAIL-MOCK{color:#a8322a;font-style:italic}
 details{margin-top:12px}summary{cursor:pointer;font-weight:600}pre{white-space:pre-wrap;background:#fff;border:1px solid #dfe1e6;padding:10px;border-radius:6px}
 """
 
@@ -628,13 +677,13 @@ def mock_line(later, reported):
 def row_table(rows):
     out = ["<table>"]
     for r in rows:
-        cls = {"PASS": "PASS", "FAIL": "FAIL"}.get(r["status"], "NV")
+        cls = STATUS_CLASS.get(r["status"], "NV")
         out.append(f'<tr><td class="s {cls}">{html.escape(r["status"])}</td><td>{html.escape(r["text"])}</td></tr>')
     out.append("</table>")
     return out
 
 
-def render(key, before, after, rows, counts, report_text, run_dir, baseline=(), summary=None, other=()):
+def render(key, before, after, rows, counts, report_text, run_dir, baseline=(), summary=None, other=(), mock_shots=()):
     """The page. In baseline mode the Before vs. After cards come first; the checklist summary leads."""
     esc = html.escape
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
@@ -670,6 +719,7 @@ def render(key, before, after, rows, counts, report_text, run_dir, baseline=(), 
         out.append(f'<p class="FAIL">The report\'s result line says {rep["pass"]} PASS, {rep["fail"]} FAIL, '
                    f'{rep["notVerified"]} NOT VERIFIED; the table rows above count '
                    f'{counts["pass"]} PASS, {counts["fail"]} FAIL, {counts["notVerified"]} NOT VERIFIED.</p>')
+    mock_shown = False
     for later in summary.get("laterPasses", []):
         out.append(f'<h3>{esc(later["heading"])}</h3>')
         if later["mock"]:
@@ -679,6 +729,12 @@ def render(key, before, after, rows, counts, report_text, run_dir, baseline=(), 
             out += row_table(later["rows"])
         else:
             out.append('<p class="meta">No checklist rows in this pass.</p>')
+        if later["mock"] and not mock_shown:
+            out += build_mock_section(mock_shots, later["rows"], run_dir)
+            mock_shown = True
+    if mock_shots and not mock_shown:
+        out.append("<h3>Mock pass screenshots</h3>")
+        out += build_mock_section(mock_shots, [], run_dir)
     if baseline and before:
         out.append(f"<details><summary>Ticket Reference ({len(before)} images)</summary>")
         out += build_ticket_cards(before, run_dir)
@@ -714,6 +770,7 @@ def main(argv=None):
     before, skipped_before = collect_before(run_dir)
     after_all, skipped_after = collect_after(run_dir)
     baseline_all, skipped_baseline = collect_baseline(run_dir)
+    mock_shots, skipped_mock = collect_mock_shots(run_dir)
     baseline = [p for p in baseline_all if shot_key(p)]
     if baseline:
         after = [p for p in after_all if shot_key(p)]
@@ -731,7 +788,8 @@ def main(argv=None):
     report_text = report.read_text(errors="replace") if report.is_file() else ""
     try:
         out.parent.mkdir(parents=True, exist_ok=True)
-        page, mismatch = render(key, before, after, rows, counts, report_text, run_dir, baseline, summary, other)
+        page, mismatch = render(key, before, after, rows, counts, report_text, run_dir, baseline, summary, other,
+                                mock_shots)
         out.write_text(page, encoding="utf-8")
     except OSError as e:
         fail(f"cannot write {out}: {e}")
@@ -743,7 +801,8 @@ def main(argv=None):
         "beforeCount": len(before),
         "afterCount": len(after),
         "baselineCount": len(baseline),
-        "skipped": skipped_before + skipped_after + skipped_baseline,
+        "skipped": skipped_before + skipped_after + skipped_baseline + skipped_mock,
+        "mockCount": len(mock_shots),
         "framingMismatch": mismatch,
         "checklist": {**counts, **summary},
     }))

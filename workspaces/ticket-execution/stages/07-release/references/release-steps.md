@@ -96,6 +96,7 @@ version: 1
 - left out: <released paths that are not staged paths, or none>
 - added after handoff: <paths, or none>
 - pushed: <yes, origin/<branch> | no (commit only) | no (checkpoint: hook changed <files>)>
+- mock: <each row `#` with `PASS (mock)` or `FAIL (mock)` from `verify-report.md`, with `override` or `harness`, or none>
 - version: v<N> (tree <id>, commit <id>)
 - PR: <link | no PR link for this repo, target <PR target> | not pushed | skipped (base <base ref>: <commit | local branch not on origin | local branch has <n> commits not on origin/<base> | branch created from <short hash>, <m> commits not on origin/<base> | branch point not recorded>)>
 - PR opened: <number or URL | none yet>
@@ -111,4 +112,4 @@ version: 1
 <Optional. The earlier releases' lines, newest first, moved here by the Earlier-release move. No rule reads them.>
 ```
 
-`- commit:` repeats once per commit of the current release, oldest first; the reply keeps the short `%h` form. `- version:` repeats once per version `V list` printed before `clean` (none on a checkpoint or on `commit`). `## Unverified change` or `## Hook changed` (one path per line) replaces `## Waivers needed` on those checkpoints.
+`- mock:` is a record only, rewritten from `verify-report.md` on every write of the record (the keep rule does not carry it): a `PASS (mock)` row is not a waiver. `- commit:` repeats once per commit of the current release, oldest first; the reply keeps the short `%h` form. `- version:` repeats once per version `V list` printed before `clean` (none on a checkpoint or on `commit`). `## Unverified change` or `## Hook changed` (one path per line) replaces `## Waivers needed` on those checkpoints.

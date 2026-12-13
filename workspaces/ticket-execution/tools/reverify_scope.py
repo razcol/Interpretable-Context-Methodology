@@ -471,7 +471,7 @@ def main():
             scope_files = set()
             for url in urls + ([login] if login else []):
                 scope_files |= closure.route(url)
-            if prev["Result"].startswith("PASS") and prev.get("Verified at") and not scope_files & files:
+            if prev["Result"].strip() == "PASS" and prev.get("Verified at") and not scope_files & files:
                 carried.append({"row": n, "from": prev["Verified at"]})
             else:
                 rerun.append(n)

@@ -354,6 +354,15 @@ def preload_fields(wanted, record, mode):
     return fields
 
 
+def harness_files(state):
+    """Paths in harness-manifest.json next to the state file. They are deleted by harness_guard.py, never excluded."""
+    try:
+        files = json.loads((state.parent / "harness-manifest.json").read_text()).get("files") or []
+    except (OSError, ValueError, AttributeError):
+        return set()
+    return {f for f in files if isinstance(f, str)}
+
+
 def keep_artifacts(state, paths):
     """Append devArtifacts to dev-artifacts.txt next to the state file (no duplicates); `down` keeps it."""
     listed = state.parent / "dev-artifacts.txt"
@@ -479,6 +488,7 @@ def cmd_up(args):
     elif schema_before:
         schema = "was already modified before the start, left as is"
     dev_artifacts = sorted(line[3:] for line in porcelain(app_root) - tree_before)
+    dev_artifacts = [p for p in dev_artifacts if p not in harness_files(state)]
     record["devArtifacts"] = dev_artifacts
     record["listenerPid"] = listener_pid(app_root, port)
     state.write_text(json.dumps(record, indent=1))

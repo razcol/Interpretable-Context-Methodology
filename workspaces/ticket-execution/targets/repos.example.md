@@ -37,6 +37,14 @@ What the repo's pre-commit hook formats, so stage 04 formats the same way before
 |------|-------|-------|-------|
 | <repo name> | <the hook's lint-staged globs, relative to code/, or none> | <command the pre-commit hook runs, from code/, for example ./node_modules/.bin/prettier --write --ignore-unknown <files>, or none> | <command that proves the hook will change nothing, for example ./node_modules/.bin/prettier --check --ignore-unknown <files>, or none> |
 
+## Mock harness
+
+Per-repo fallback route for a `mockable: yes` row whose page cannot render (`stages/05-verify/references/mock-harness.md`). No row means no harness for that repo. `Pages dir` is the Next `pages/` folder under the app root (`code/pages` or `code/src/pages`); a repo whose App Router already uses a `pages` folder inside `app/` is still a separate `code/pages`.
+
+| Repo | Pages dir | Route | Wrapper |
+|------|-----------|-------|---------|
+| <repo name> | `pages` or `src/pages` | `/zz-harness/` | <imports of the real wrapper in the repo, for example `ThemeProvider` (`styled-components`), `GlobalStyle` (<path>), `theme` (<path>), `dir="rtl"`> |
+
 ## Opted-in rules
 
 Rules defined outside a repo's own code apply to a repo only when its row lists their ids (`shared/repo-rows.md` "Opted-in rules"). No row, or `none`, means none apply.
