@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>TODO מיפוי שדות: שם הסקשן</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root { --H: 1930px; } /* TODO canvas height = bottom of the legend + 35px; render_check reads the real body height */
+  html, body { width: 2800px; background: #f6f7f9; }
+  body { font-family: "Liberation Sans", "FreeSans", "DejaVu Sans", sans-serif; color: #0f172a; position: relative; height: var(--H); }
+  .panel { position: absolute; background: #fff; border: 1px solid #e2e8f0; border-radius: 18px; box-shadow: 0 2px 10px rgba(15, 23, 42, .05); }
+  .panel .ttl { position: absolute; top: 20px; right: 22px; font-size: 22px; font-weight: 700; }
+  .panel .sub { position: absolute; top: 22px; left: 22px; font-size: 18px; color: #64748b; }
+  .crop { position: absolute; overflow: hidden; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; }
+  .crop img { position: absolute; display: block; max-width: none; }
+  h1 { position: absolute; top: 40px; right: 40px; font-size: 38px; font-weight: 700; }
+  .lead { position: absolute; top: 96px; right: 40px; font-size: 21px; color: #475569; }
+  .count { position: absolute; top: 48px; left: 40px; background: #e2e8f0; border-radius: 999px; padding: 8px 20px; font-size: 20px; font-weight: 700; color: #334155; }
+  .rule { position: absolute; top: 146px; right: 40px; left: 40px; height: 1px; background: #e2e8f0; }
+  .tips { position: absolute; background: #fff; border: 1px dashed #94a3b8; border-radius: 16px; padding: 24px 30px; }
+  .tips b { display: block; font-size: 28px; margin-bottom: 14px; color: #334155; }
+  .tips li { font-size: 23px; line-height: 1.65; color: #475569; margin-right: 26px; margin-bottom: 14px; }
+  .legend { position: absolute; left: 40px; right: 40px; top: 1650px; height: 245px; /* TODO legend top = last panel bottom + 30; --H = top + height + 35 */ background: #fff; border: 1px solid #e2e8f0; border-radius: 18px; padding: 20px 22px; }
+  .legend .lt { font-size: 18px; color: #64748b; margin-bottom: 14px; }
+  .cards { display: flex; gap: 16px; }
+  .card { flex: 1; border: 1px solid #e2e8f0; border-top: 5px solid var(--c); border-radius: 12px; padding: 14px 16px; min-height: 160px; }
+  .card .h { display: flex; align-items: center; gap: 10px; font-size: 21px; font-weight: 700; margin-bottom: 8px; }
+  .card .n { width: 30px; height: 30px; border-radius: 50%; background: var(--c); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 17px; font-weight: 700; flex-shrink: 0; }
+  .card p { font-size: 18px; line-height: 1.5; color: #475569; }
+  .note { position: absolute; font-size: 21px; line-height: 1.6; color: #475569; }
+  .ph { position: absolute; border: 3px dashed var(--c); border-radius: 8px; background: color-mix(in srgb, var(--c) 6%, #fff); display: flex; align-items: center; justify-content: center; font-size: 22px; font-weight: 700; color: var(--c); text-align: center; }
+  .cut { position: absolute; font-size: 15px; color: #94a3b8; text-align: center; border-top: 1px dashed #cbd5e1; border-bottom: 1px dashed #cbd5e1; background: #fafafa; line-height: 24px; }
+  .mid { position: absolute; font-size: 18px; color: #64748b; }
+  svg#ov { position: absolute; top: 0; left: 0; width: 2800px; height: var(--H); pointer-events: none; z-index: 5; }
+</style>
+</head>
+<body>
+  <!-- Starter from the accepted OND-7 map: CSS and helper functions are kept, every rectangle and text is yours.
+       Fill every marker (SKILL.md step 4) and delete this comment: it must not contain the marker word. Keep the class names: .panel .crop .tips .legend .card .n .note .ph and svg#ov (render_check reads them).
+       Hebrew only in visible text (field names in English only through --allow-latin). -->
+  <h1>TODO מיפוי שדות הסקשן ״…״ במערכת הניהול ← תצוגה באתר</h1>
+  <div class="lead">TODO משפט אחד: כל סימון ממוספר וצבעוני מחבר בין שדה בעורך לבין מה שהוא קובע בעיצוב.</div>
+  <div class="count">TODO N חיבורים ממופים</div>
+  <div class="rule"></div>
+
+  <!-- panels: one per screenshot group. left column design, right column WP admin (RTL page: WP at the right) -->
+  <div class="panel" data-design="desktop" style="left:40px; top:180px; width:960px; height:590px;"><div class="ttl">TODO תצוגה באתר: דסקטופ</div><div class="sub">TODO מקור</div></div>
+  <div class="panel" style="left:1160px; top:180px; width:1600px; height:665px;"><div class="ttl">TODO עורך הסקשן במערכת הניהול</div><div class="sub">TODO</div></div>
+  <div class="panel" data-design="mobile" style="left:2230px; top:875px; width:530px; height:745px;"><div class="ttl">TODO תצוגה באתר: מובייל</div></div>
+  <!-- data-design="desktop|mobile" on a panel that shows a whole design: C12 then needs a box for every number on it, or data-absent="mobile:reason" on the legend card of the number.
+       Arrangement and the OND-20 row (mobile left, desktop middle, WP right): references/layout.md. add: enlarged detail panel, second WP tab panel, hover panel, as the section needs -->
+
+  <div class="tips" style="left:1160px; top:875px; width:1030px; height:745px;">
+    <b>טוב לדעת</b>
+    <ul>
+      <!-- one li per confirmed fact. data-src = repo path at origin/dev (code/app/components/Sections/<Name>/<file>);
+           data-evidence = a literal line of that file that shows the fact (HTML-escape quotes and <). C7 runs git show and
+           fails when the string is not in the file. No source or no evidence = no li. -->
+      <li data-src="TODO code/app/components/Sections/<Name>/<file>" data-evidence="TODO literal code string">TODO</li>
+    </ul>
+  </div>
+
+  <div class="legend">
+    <div class="lt">מקרא חיבורים</div>
+    <div class="cards">
+      <!-- one card per number; --c = the colour of C[n]. Gray number (no design box): add data-gray="reason". Number with no element on a design panel: add data-absent="mobile:reason" -->
+      <div class="card" style="--c:#2563eb"><div class="h"><span class="n">1</span>TODO שם השדה</div><p>TODO מה השדה קובע.</p></div>
+    </div>
+  </div>
+
+  <svg id="ov" xmlns="http://www.w3.org/2000/svg"></svg>
+
+<script>
+const NS = 'http://www.w3.org/2000/svg';
+const ov = document.getElementById('ov');
+// one colour per number, never reused (render_check C2). Extend for more than 10 numbers.
+const C = { 1: '#2563eb', 2: '#059669', 3: '#d97706', 4: '#7c3aed', 5: '#e11d48', 6: '#0891b2', 7: '#65a30d', 8: '#c026d3', 9: '#92400e', 10: '#0369a1' };
+
+function crop(src, x, y, sx, sy, sw, sh, s) {
+  const d = document.createElement('div');
+  d.className = 'crop';
+  Object.assign(d.style, { left: x + 'px', top: y + 'px', width: sw * s + 'px', height: sh * s + 'px' });
+  const i = document.createElement('img');
+  i.src = src;
+  i.onload = () => { i.style.width = i.naturalWidth * s + 'px'; };
+  Object.assign(i.style, { left: -sx * s + 'px', top: -sy * s + 'px' });
+  d.appendChild(i);
+  document.body.insertBefore(d, ov);
+  return { x, y, sx, sy, s, w: sw * s, h: sh * s };
+}
+function m(P, r, pad = 0) {
+  return { x: P.x + (r[0] - P.sx) * P.s - pad, y: P.y + (r[1] - P.sy) * P.s - pad, w: r[2] * P.s + pad * 2, h: r[3] * P.s + pad * 2 };
+}
+const R = (b) => ({ l: b.x, r: b.x + b.w, t: b.y, b: b.y + b.h, cx: b.x + b.w / 2, cy: b.y + b.h / 2 });
+const div = (cls, html, st) => { const d = document.createElement('div'); d.className = cls; d.innerHTML = html; Object.assign(d.style, st); document.body.insertBefore(d, ov); return d; };
+
+// ---------- crops ----------  crop(src, x, y, sx, sy, sw, sh, scale): src window (sx,sy,sw,sh in source px) drawn at (x,y)
+// TODO const A = crop('src/wp.png', 1226, 250, 0, 0, 1375, 132, 1.08);
+// TODO crop empty editor bodies: A, then div('cut', 'חלק ריק מעורך הטקסט הוסתר', { left: '1226px', top: '382px', width: '1485px', height: '26px' }), then the next crop (references/layout.md, Cropping WP screenshots)
+// TODO const mob = crop('src/mob.png', 2347, 960, 0, 0, 295, 596, 1);
+
+// ---------- notes, placeholders ----------
+// TODO div('note', 'טקסט', { left: '70px', top: '1010px', width: '300px' });
+// TODO placeholder for a field with no design image (gray/dashed): div('ph', 'טקסט', { left: '330px', top: '1455px', width: '520px', height: '90px' }).style.setProperty('--c', C[6]);
+
+// ---------- svg helpers ----------
+const defs = document.createElementNS(NS, 'defs');
+ov.appendChild(defs);
+Object.entries(C).forEach(([k, c]) => {
+  const mk = document.createElementNS(NS, 'marker');
+  [['id', 'a' + k], ['viewBox', '0 0 10 10'], ['refX', '9'], ['refY', '5'], ['markerWidth', '6'], ['markerHeight', '6'], ['orient', 'auto']].forEach(([a, v]) => mk.setAttribute(a, v));
+  const p = document.createElementNS(NS, 'path');
+  p.setAttribute('d', 'M0,0 L10,5 L0,10 z');
+  p.setAttribute('fill', c);
+  mk.appendChild(p);
+  defs.appendChild(mk);
+});
+function el(tag, attrs) {
+  const e = document.createElementNS(NS, tag);
+  Object.entries(attrs).forEach(([k, v]) => e.setAttribute(k, v));
+  ov.appendChild(e);
+  return e;
+}
+function box(k, b, dashed) {
+  el('rect', { x: b.x, y: b.y, width: b.w, height: b.h, rx: 5, fill: C[k], 'fill-opacity': dashed ? 0 : 0.06, stroke: C[k], 'stroke-width': 3, 'stroke-dasharray': dashed ? '9 6' : 'none' });
+  return R(b);
+}
+const badges = [];
+const badge = (k, x, y) => badges.push([k, x, y]);
+function route(k, pts) {
+  el('circle', { cx: pts[0][0], cy: pts[0][1], r: 4.5, fill: C[k] });
+  el('path', { d: 'M ' + pts.map((p) => p.join(' ')).join(' L '), fill: 'none', stroke: C[k], 'stroke-width': 3.5, 'marker-end': `url(#a${k})`, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+}
+
+// ---------- WP boxes ---------- box(n, m(crop, [sx, sy, sw, sh], pad), dashed)
+// TODO const w1 = box(1, m(A, [14, 52, 1344, 76])); badge(1, w1.l + 40, w1.cy);
+
+// ---------- design boxes ----------
+// TODO const d1 = box(1, m(desk, [578, 10, 92, 190], 4));
+
+// ---------- mobile design ---------- one box per number whose element the mobile design shows, leader and badge in the right margin, no arrow
+function sideMark(k, b, x, dy = 0, dashed = false) {
+  const r = box(k, b, dashed), y = r.cy + dy;
+  el('line', { x1: r.r, y1: r.cy, x2: x - 16, y2: y, stroke: C[k], 'stroke-width': 2.5 });
+  el('circle', { cx: x, cy: y, r: 15, fill: C[k], stroke: '#fff', 'stroke-width': 3 });
+  el('text', { x, y: y + 6, 'text-anchor': 'middle', 'font-size': 17, 'font-weight': 700, fill: '#fff' }).textContent = k;
+}
+// TODO sideMark(1, m(mob, [45, 14, 200, 76], 3), 2347 + 295 + 26);
+
+// ---------- arrows ---------- route(n, [[x,y], ...]) from the WP box edge, along a lane in the gutter (x 1010 to 1150), to the design box.
+// One lane x per number so arrows never cross; start inside the WP panel, end inside the design panel.
+// TODO route(1, [[w1.l, w1.cy], [1030, w1.cy], [1030, d1.cy], [d1.r + 11, d1.cy]]);
+
+badges.forEach(([k, x, y]) => {
+  el('circle', { cx: x, cy: y, r: 15, fill: C[k], stroke: '#fff', 'stroke-width': 3 });
+  const t = el('text', { x, y: y + 6, 'text-anchor': 'middle', 'font-size': 17, 'font-weight': 700, fill: '#fff' });
+  t.textContent = k;
+});
+</script>
+</body>
+</html>
