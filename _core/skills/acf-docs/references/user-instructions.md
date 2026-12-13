@@ -9,7 +9,7 @@ Send this to the user when something below is missing. The agent cannot log in t
    - every repeater with at least one row open, its "add row" button visible, and, when rows differ by a choice (for example media type), a row per choice you want mapped;
    - the group/tab header of each tab (one screenshot per tab, tab selected);
    - full width of the editor, no browser zoom, field labels readable at 100%.
-   Do not add marks, arrows or text on the screenshot. Name files so the agent can tell them apart (for example `wp.png`, `wp-tab2.png`). Give the paths (any folder; WSL path form `/mnt/c/Users/<you>/...`).
+   Do not add marks, arrows or text on the screenshot. Name files so the agent can tell them apart (for example `wp.png`, `wp-tab2.png`). Give the paths (any folder; WSL path form `/mnt/c/...`).
 4. **Design images** (desktop and mobile) if they are not attachments of the ticket. By default the agent takes them from the ticket attachments or Figma. If a result looks too blurry to you, send a better image and ask for a re-render.
 5. **Hover / second state** (optional): a design image of the hover or open state, if the section has one.
 

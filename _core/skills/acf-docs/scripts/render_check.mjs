@@ -4,7 +4,7 @@
 //                         [--allow-latin "Word,Word"] [--append-log LOGFILE] [--repo DIR] [--ref REF]
 //                         [--skip C7,C9] [--keep-browser]
 //   --append-log LOGFILE appends the browser-cdp usage line to LOGFILE (default: $BCDP_LOG when set; otherwise only printed).
-//   --repo/--ref: where C7 looks up each fact's evidence (default /home/dev/ora-next, origin/dev).
+//   --repo/--ref: where C7 looks up each fact's evidence (default ~/ora-next, origin/dev).
 //   --skip: check ids reported as skipped, not run (use only for the accepted legacy maps, which predate C7).
 //   MAPDIR holds map.html and src/. The PNG is written to OUT-DIR (default MAPDIR/out) as map__2800x<H>.png, where H is the
 //   <body> height read from the page, never typed. A second render with the svg#ov layer hidden is kept in memory for the
@@ -22,10 +22,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import os from 'node:os';
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
-const BCDP = process.env.BCDP_SKILL || '/home/dev/ai-system/_core/skills/browser-cdp';
+const BCDP = process.env.BCDP_SKILL || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../browser-cdp');
 const { PNG } = createRequire(BCDP + '/package.json')('pngjs');
 const lib = await import(BCDP + '/scripts/lib.js');
 const { startBrowser, stopBrowser, withBrowser, freshPage, gotoStable } = lib;
@@ -36,7 +38,7 @@ const dir = path.resolve(opt('dir', '.'));
 const outDir = path.resolve(opt('out-dir', path.join(dir, 'out')));
 const profile = opt('profile', 'acfdocs');
 const port = Number(opt('port', 9491));
-const repo = opt('repo', '/home/dev/ora-next');
+const repo = opt('repo', path.join(os.homedir(), 'ora-next'));
 const ref = opt('ref', 'origin/dev');
 const skip = new Set(String(opt('skip', '')).split(',').filter(Boolean));
 const logFile = opt('append-log', process.env.BCDP_LOG || null);
