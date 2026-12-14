@@ -1,0 +1,85 @@
+{
+  "about": "Frozen copies of real OND-84 stage 05/03b captures (unannotated, scale 1). Never regenerate or edit: the tests compare against these exact bytes. 'source' is relative to the OND-84 run folder of the ticket-execution workspace (read only).",
+  "files": [
+    {
+      "file": "baseline-row6__1440x900__sel-header-phone.png",
+      "sha256": "89d883ccecefa2cd3ae1887b4c0afc940dd7ff3979a3f79bfa415aeb8010d309",
+      "bytes": 1054,
+      "width": 44,
+      "height": 28,
+      "source": "OND-84 run folder, 03b-baseline/shots/row6__1440x900__sel-header-phone.png"
+    },
+    {
+      "file": "baseline-row6__1920x1080__sel-header-phone.png",
+      "sha256": "89d883ccecefa2cd3ae1887b4c0afc940dd7ff3979a3f79bfa415aeb8010d309",
+      "bytes": 1054,
+      "width": 44,
+      "height": 28,
+      "source": "OND-84 run folder, 03b-baseline/shots/row6__1920x1080__sel-header-phone.png"
+    },
+    {
+      "file": "raw-row6__1440x900__sel-header-phone.png",
+      "sha256": "a4b7b00f3360536fd3394454ac6c96dc0621414aab868ab74547c41a81cdbb85",
+      "bytes": 1034,
+      "width": 44,
+      "height": 24,
+      "source": "OND-84 run folder, 05-verify/raw/raw-row6__1440x900__sel-header-phone.png"
+    },
+    {
+      "file": "raw-row6__1920x1080__sel-header-phone.png",
+      "sha256": "a4b7b00f3360536fd3394454ac6c96dc0621414aab868ab74547c41a81cdbb85",
+      "bytes": 1034,
+      "width": 44,
+      "height": 24,
+      "source": "OND-84 run folder, 05-verify/raw/raw-row6__1920x1080__sel-header-phone.png"
+    },
+    {
+      "file": "raw-row7__1440x900__sel-class-styledcontactussection-c.png",
+      "sha256": "7380e9f2a767a29713ed88e9cc775896d962dde6fae7c5eb9b94bbe13f82c7b4",
+      "bytes": 1319,
+      "width": 60,
+      "height": 18,
+      "source": "OND-84 run folder, 05-verify/raw/raw-row7__1440x900__sel-class-styledcontactussection-c.png"
+    },
+    {
+      "file": "raw-row7__1920x1080__sel-class-styledcontactussection-c.png",
+      "sha256": "c8444273e287d21627c6d8e14127707526db200992002f3971e810662b16cc50",
+      "bytes": 1327,
+      "width": 60,
+      "height": 18,
+      "source": "OND-84 run folder, 05-verify/raw/raw-row7__1920x1080__sel-class-styledcontactussection-c.png"
+    },
+    {
+      "file": "raw-row7__375x812__sel-class-styledcontactussection-c.png",
+      "sha256": "1ae4a464e62f15e0068b3d32afd09cdc94010e70d77d4313c71fd1dedaf7f09e",
+      "bytes": 1218,
+      "width": 60,
+      "height": 18,
+      "source": "OND-84 run folder, 05-verify/raw/raw-row7__375x812__sel-class-styledcontactussection-c.png"
+    },
+    {
+      "file": "v6-row4__1440x900.png",
+      "sha256": "8237f81f6960842a48d7d02d144d0838583026281b86683353f3491c1635a896",
+      "bytes": 21409,
+      "width": 845,
+      "height": 226,
+      "source": "OND-84 run folder, 05-verify/shots/row4__1440x900.png"
+    },
+    {
+      "file": "v6-row4__1920x1080.png",
+      "sha256": "95e4e5e8ce0909dfbbf24f4b8a6b3dbb7f37c5c8084df8999a60f04434fa31ec",
+      "bytes": 21389,
+      "width": 845,
+      "height": 226,
+      "source": "OND-84 run folder, 05-verify/shots/row4__1920x1080.png"
+    },
+    {
+      "file": "v6-row4__375x812.png",
+      "sha256": "6e42a2c5c94066712abbabe9379f7324cc873e7205c4ee6a7ae195d6df629687",
+      "bytes": 23708,
+      "width": 343,
+      "height": 494,
+      "source": "OND-84 run folder, 05-verify/shots/row4__375x812.png"
+    }
+  ]
+}

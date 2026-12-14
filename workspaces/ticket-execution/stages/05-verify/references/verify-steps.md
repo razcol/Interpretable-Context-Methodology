@@ -62,6 +62,7 @@ Run it as a background shell command with no sandbox and full network, then wait
 | measure | `node $B/scripts/measure.js --profile <p> --url "http://localhost:<port><path>" --viewports ... [--selector '<css>'] --name row<N> --out-dir $R/shots --timeout 120000` (exit 11 is FAIL; `overflowPx` per width) |
 | interact | `node $B/scripts/interact.js --profile <p> --url "http://localhost:<port><path>" --steps '[...]'` with `assert_*` steps for the expected result |
 | view source | `curl -s -H 'Cache-Control: no-cache' "http://localhost:<port><path>"` and search the served HTML for the asked markup (heading level, `alt`, `loading="lazy"`, text present in the source) |
+| align | `node $B/scripts/align.js --profile <p> --url "http://localhost:<port><path>" --viewport <W>x<H> --target '<css>' --part-a '<css>' --part-b '<css>' [--hover '<css>'] --name row<N> --out-dir $R/raw` (see "Alignment rows") |
 | errors | `node $B/scripts/capture.js --profile <p> --url "http://localhost:<port><path>" --out $R/capture-<N>.json` |
 
 Use `--timeout 120000` on the first call to a page; the first compile takes about 30 seconds. Heights for widths: 1920x1080, 1440x900, 1100x800, 768x1024, 375x812.
@@ -87,6 +88,13 @@ Every UI-changing row's post-change screenshot is annotated through browser-cdp'
 - **Accuracy**: highlight only the affected or modified region(s). No full-page boxes, no overlapping labels, nothing that covers critical context.
 - **Check the JSON**: every entry of the `annotations` array must show `applied: true`. When a selector missed, refine it and re-capture; when no DOM selector fits (for example a pure image or canvas change), say why in `verify-report.md`.
 - **Compare**: open each post-change screenshot and its baseline `03b-baseline/shots/row<N>__<W>x<H>.png` (when present, read `03b-baseline/baseline-record.md` for rows it skipped), and any ticket attachment. List the differences in Evidence. A row with no baseline says so.
+
+## Alignment rows
+
+A row that says one part is level with, or centered on, another (an asterisk against its digits) is judged on ink, not on boxes or by eye. Use `align.js` live (above), or offline on a clean PNG: `--image $R/raw/row<N>__<W>x<H>__tight.png --cases <file inside $R>` (never an annotated `shots/` image). For a hover or drawer row, take the rects with an `interact.js` `eval` and a viewport `screenshot` in the call that opens it, then `--image <png> --rects <file inside $R>`.
+
+- Evidence quotes `offsetText` and the 30/50/70 `sweep` for each width and names the PNG. PASS needs `verdict: PASS` (`|offset| <= 0.5`). A baseline row is measured the same way on its unannotated 03b image.
+- `NO_INK` or a `warnings` entry is not evidence: widen the ranges or band, or mark the row NOT VERIFIED naming it. Opening the PNG stays required (`SKILL.md` "Alignment measure").
 
 A page that needs no login: run the check as a new visitor. An HTTP status is not the check.
 

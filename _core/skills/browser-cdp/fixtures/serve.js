@@ -22,6 +22,10 @@ http
       res.writeHead(200, { 'content-type': 'text/html' });
       return res.end(fs.readFileSync(path.join(dir, 'framing.html')));
     }
+    if (u.pathname === '/align') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      return res.end(fs.readFileSync(path.join(dir, 'align.html')));
+    }
     res.writeHead(404, { 'content-type': 'text/plain' });
     res.end('not found');
   })

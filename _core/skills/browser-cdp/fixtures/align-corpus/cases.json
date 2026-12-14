@@ -1,0 +1,386 @@
+[
+  {
+    "image": "raw-row6__1920x1080__sel-header-phone.png",
+    "name": "header 1920x1080",
+    "a": [
+      0,
+      9
+    ],
+    "b": [
+      10,
+      43
+    ],
+    "y": [
+      0,
+      24
+    ],
+    "expect": 0.0,
+    "expectVerdict": "PASS",
+    "expectSweep": [
+      0.5,
+      0,
+      0
+    ],
+    "note": "dark bg, white ink, 18px asterisk vs digits"
+  },
+  {
+    "image": "raw-row6__1440x900__sel-header-phone.png",
+    "name": "header 1440x900",
+    "a": [
+      0,
+      9
+    ],
+    "b": [
+      10,
+      43
+    ],
+    "y": [
+      0,
+      24
+    ],
+    "expect": 0.0,
+    "expectVerdict": "PASS",
+    "expectSweep": [
+      0.5,
+      0,
+      0
+    ],
+    "note": "dark bg, white ink, 18px asterisk vs digits"
+  },
+  {
+    "image": "baseline-row6__1920x1080__sel-header-phone.png",
+    "name": "header baseline 1920x1080",
+    "a": [
+      0,
+      9
+    ],
+    "b": [
+      10,
+      43
+    ],
+    "y": [
+      0,
+      28
+    ],
+    "expect": -1.0,
+    "expectVerdict": "FAIL",
+    "expectSweep": [
+      -0.5,
+      -1,
+      -1
+    ],
+    "note": "03b baseline, asterisk 1 px high, unannotated"
+  },
+  {
+    "image": "baseline-row6__1440x900__sel-header-phone.png",
+    "name": "header baseline 1440x900",
+    "a": [
+      0,
+      9
+    ],
+    "b": [
+      10,
+      43
+    ],
+    "y": [
+      0,
+      28
+    ],
+    "expect": -1.0,
+    "expectVerdict": "FAIL",
+    "expectSweep": [
+      -0.5,
+      -1,
+      -1
+    ],
+    "note": "03b baseline, asterisk 1 px high, unannotated"
+  },
+  {
+    "image": "raw-row7__1920x1080__sel-class-styledcontactussection-c.png",
+    "name": "contact 1920x1080",
+    "a": [
+      0,
+      6
+    ],
+    "b": [
+      7,
+      35
+    ],
+    "y": [
+      0,
+      18
+    ],
+    "expect": 0.0,
+    "expectVerdict": "PASS",
+    "expectSweep": [
+      0.5,
+      0,
+      1
+    ],
+    "note": "tiny 16px glyphs, phone icon to the right (x 44..57) is outside both ranges"
+  },
+  {
+    "image": "raw-row7__1440x900__sel-class-styledcontactussection-c.png",
+    "name": "contact 1440x900",
+    "a": [
+      0,
+      6
+    ],
+    "b": [
+      7,
+      35
+    ],
+    "y": [
+      0,
+      18
+    ],
+    "expect": 0.0,
+    "expectVerdict": "PASS",
+    "expectSweep": [
+      0.5,
+      0,
+      1
+    ],
+    "note": "tiny 16px glyphs, phone icon to the right (x 44..57) is outside both ranges"
+  },
+  {
+    "image": "raw-row7__375x812__sel-class-styledcontactussection-c.png",
+    "name": "contact 375x812",
+    "a": [
+      0,
+      6
+    ],
+    "b": [
+      7,
+      35
+    ],
+    "y": [
+      0,
+      18
+    ],
+    "expect": 0.0,
+    "expectVerdict": "PASS",
+    "expectSweep": [
+      0,
+      0,
+      0
+    ],
+    "note": "tiny 16px glyphs, phone icon to the right (x 44..57) is outside both ranges; asterisk and digits touch at 30% contrast"
+  },
+  {
+    "image": "v6-row4__1920x1080.png",
+    "name": "footer1 *6744 1920x1080",
+    "a": [
+      814,
+      819
+    ],
+    "b": [
+      820,
+      845
+    ],
+    "y": [
+      8,
+      22
+    ],
+    "expect": 0.5,
+    "expectVerdict": "PASS",
+    "expectSweep": [
+      0.5,
+      0.5,
+      0
+    ],
+    "note": "unannotated crop of .menus-section, three targets in one image"
+  },
+  {
+    "image": "v6-row4__1920x1080.png",
+    "name": "footer2 *6853 1920x1080",
+    "a": [
+      92,
+      97
+    ],
+    "b": [
+      98,
+      123
+    ],
+    "y": [
+      8,
+      22
+    ],
+    "expect": 0.5,
+    "expectVerdict": "PASS",
+    "expectSweep": [
+      0.5,
+      0.5,
+      0.5
+    ],
+    "note": "unannotated crop of .menus-section, three targets in one image"
+  },
+  {
+    "image": "v6-row4__1920x1080.png",
+    "name": "footer3 *6858 1920x1080",
+    "a": [
+      56,
+      62
+    ],
+    "b": [
+      63,
+      89
+    ],
+    "y": [
+      41,
+      55
+    ],
+    "expect": 0.5,
+    "expectVerdict": "PASS",
+    "expectSweep": [
+      0.5,
+      0.5,
+      1
+    ],
+    "note": "unannotated crop of .menus-section, three targets in one image"
+  },
+  {
+    "image": "v6-row4__1440x900.png",
+    "name": "footer1 *6744 1440x900",
+    "a": [
+      814,
+      819
+    ],
+    "b": [
+      820,
+      845
+    ],
+    "y": [
+      8,
+      22
+    ],
+    "expect": 0.5,
+    "expectVerdict": "PASS",
+    "expectSweep": [
+      0.5,
+      0.5,
+      0
+    ],
+    "note": "unannotated crop of .menus-section, three targets in one image"
+  },
+  {
+    "image": "v6-row4__1440x900.png",
+    "name": "footer2 *6853 1440x900",
+    "a": [
+      92,
+      97
+    ],
+    "b": [
+      98,
+      123
+    ],
+    "y": [
+      8,
+      22
+    ],
+    "expect": 0.5,
+    "expectVerdict": "PASS",
+    "expectSweep": [
+      0.5,
+      0.5,
+      0.5
+    ],
+    "note": "unannotated crop of .menus-section, three targets in one image"
+  },
+  {
+    "image": "v6-row4__1440x900.png",
+    "name": "footer3 *6858 1440x900",
+    "a": [
+      56,
+      62
+    ],
+    "b": [
+      63,
+      89
+    ],
+    "y": [
+      41,
+      55
+    ],
+    "expect": 0.5,
+    "expectVerdict": "PASS",
+    "expectSweep": [
+      0.5,
+      0.5,
+      1
+    ],
+    "note": "unannotated crop of .menus-section, three targets in one image"
+  },
+  {
+    "image": "v6-row4__375x812.png",
+    "name": "footer1 *6744 375x812",
+    "a": [
+      300,
+      305
+    ],
+    "b": [
+      306,
+      331
+    ],
+    "y": [
+      8,
+      22
+    ],
+    "expect": 0.5,
+    "expectVerdict": "PASS",
+    "expectSweep": [
+      0.5,
+      0.5,
+      0
+    ],
+    "note": "unannotated crop of .menus-section, three targets in one image"
+  },
+  {
+    "image": "v6-row4__375x812.png",
+    "name": "footer2 *6853 375x812",
+    "a": [
+      31,
+      36
+    ],
+    "b": [
+      37,
+      62
+    ],
+    "y": [
+      242,
+      256
+    ],
+    "expect": 0.5,
+    "expectVerdict": "PASS",
+    "expectSweep": [
+      0.5,
+      0.5,
+      0
+    ],
+    "note": "unannotated crop of .menus-section, three targets in one image"
+  },
+  {
+    "image": "v6-row4__375x812.png",
+    "name": "footer3 *6858 375x812",
+    "a": [
+      105,
+      111
+    ],
+    "b": [
+      112,
+      137
+    ],
+    "y": [
+      292,
+      308
+    ],
+    "expect": 0.5,
+    "expectVerdict": "PASS",
+    "expectSweep": [
+      0.5,
+      0.5,
+      1
+    ],
+    "note": "unannotated crop of .menus-section, three targets in one image"
+  }
+]

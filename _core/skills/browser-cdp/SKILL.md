@@ -32,7 +32,7 @@ node scripts/browser.js stop
 
 Inside a workflow run, never use the default profile or port: start the run's own profile on the CDP port the run's claim gives (`run_claim.py port --kind cdp`, see "Run claims" in `_core/CONVENTIONS.md`), and pass that `--profile` to every script, so two runs never share sign-ins, tabs or screenshots. Use `--profile NAME --port N` on `browser.js start` for a separate login/identity. Each profile has its own cookie jar on disk. The port is stored in the profile state file. Later scripts take `--profile` and do not take `--port`.
 
-`--port` is accepted only by `browser.js`. Passing it to `navigate.js`, `snapshot.js`, `interact.js`, `screenshot.js`, `measure.js` or `capture.js` exits USAGE.
+`--port` is accepted only by `browser.js`, and by `align.js` in live mode, where it only checks that the profile's browser runs on that port (exit 2, `PORT_MISMATCH`, when it does not). Passing it to `navigate.js`, `snapshot.js`, `interact.js`, `screenshot.js`, `measure.js` or `capture.js` exits USAGE.
 
 `--fresh-context` is accepted only by `navigate.js` and `interact.js`. `snapshot.js` does not have it.
 
@@ -49,6 +49,7 @@ A profile name must match `^[a-z0-9][a-z0-9-]{0,40}$`: lowercase letters, digits
 | Compare two screenshots | `diff.js` | `--baseline`, `--current`, `--max-diff-ratio`, `--init` | match, diff ratio, diff PNG |
 | Does a local page scroll sideways? | `measure.js` | `--url` (localhost or file:// only), `--viewports 1920x1080,1440x900,1100x800`, `--selector`, `--ready`, `--concurrency` | per viewport: `scrollWidth`, `innerWidth`, `overflowPx`, section box, screenshot |
 | Click, type, submit, assert | `interact.js` | `--steps '[...]'` (a `screenshot` step takes optional `allowBlank: true`, `context`, `contextMin`, `contextMax`, `contextRect`, `twinOut`), optional `--twin-out DIR`, `--url`, `--fresh-context`, `--secrets-file`, `--responses` | per-step results, console errors, matched responses |
+| How far is part A above or below part B (an asterisk against its digits)? | `align.js` | offline `--image PNG --cases FILE` or `--rects FILE`; live `--url`, `--target`, `--part-a`, `--part-b`, optional `--hover`, `--viewport`, `--assert` (see "Alignment measure") | per case: offset in px (+ means A lower), PASS/FAIL, 30/50/70 % sweep |
 | Cookies and localStorage | `state.js` | `cookies-get`, `cookies-set`, `storage-get`, ... | redacted values by default |
 
 Snapshot modes:
@@ -68,11 +69,11 @@ Success: `{"ok": true, ...}` and exit 0. Failure: `{"ok": false, "error": {"code
 | Exit | Code examples | Meaning |
 |------|---------------|---------|
 | 1 | USAGE, FILE_NOT_FOUND | Bad arguments. Fix the call. |
-| 2 | BROWSER_NOT_RUNNING, BROWSER_UNREACHABLE | Run `browser.js start`. |
+| 2 | BROWSER_NOT_RUNNING, BROWSER_UNREACHABLE, PORT_MISMATCH | Run `browser.js start`. |
 | 3 | NAVIGATION_FAILED | Page unreachable (DNS, refused, bad TLS). |
 | 4 | ELEMENT_NOT_FOUND | Selector not present within `--timeout`. |
 | 5 | TIMEOUT | Navigation or wait exceeded `--timeout` (default 30000 ms; 60000 ms when `--concurrency 2` or more runs several viewport pages at once, see `references/one-render.md`). |
-| 6 | ASSERTION_FAILED | An `assert_*` step did not hold. |
+| 6 | ASSERTION_FAILED | An `assert_*` step did not hold, or `align.js --assert` found a case that is not PASS. |
 | 10 | DIFF_DETECTED | Only with `diff.js --fail-on-diff`. |
 | 11 | OVERFLOW_DETECTED | `measure.js`: at least one viewport scrolls sideways. `error.details` holds the full per-viewport result. |
 | 12 | BLANK_CAPTURE | Capture stayed blank after one retake. Both blank PNGs and redacted trace JSON are in `<out-dir>/blank/`. |
@@ -126,6 +127,18 @@ Opt-in, so a call without the flags below is unchanged (same output, same pixels
 - Off-target drawing (every annotation in a framed shot): no pixel is drawn inside the target rect rounded outward by 1 px. A box is stroked at least 4 px outside it (`padding` below 4 is raised to 4); badges and labels sit outside the box in the first of top, bottom, left, right that fits; an arrow stops 4 px short. A target under 28 px, or with text or an element within 6 px, gets margin ticks plus an outward label (`form: "callout"`, else `"box"`). Passed coordinates stay relative to the target's top-left. When nothing fits inside the clip, the mark is dropped with `applied: false` and a `reason` mentioning the margin.
 - Re-verify with `bash fixtures/run-annotate.sh` (it ends with `fixtures/test-framing.mjs`: `diffPixels` is 0 inside the target and the adjacent digits of `fixtures/framing.html`).
 
+## Alignment measure
+
+`align.js` answers "is the asterisk level with its digits" from pixels, not from DOM boxes (a box is taller than its glyph, so two level boxes can hold glyphs that are not level). It reads the INK rows of two parts in an unannotated scale-1 PNG: offset = middle row of A's ink minus middle row of B's ink, in px, positive when A is lower. Verdict PASS when `|offset| <= 0.5`.
+
+- Rule: background is the most common luminance in the box holding both parts (light or dark text both work); a pixel is ink when its distance from the background is at least a fraction of the strongest ink of either part; a part's ink is its tallest run of ink rows, so an underline or a neighbouring line is dropped. The result carries the 30, 50 and 70 % readings (`sweep`); the verdict uses 50 %, and `stable` says whether all three give the same verdict. `-0` is reported as `0`. A part too faint for the 50 % line gives `NO_INK`, never a guess.
+- Offline, no browser: `node scripts/align.js --image shot.png --cases cases.json`, where `cases.json` is `[{"name":"footer1","a":[x0,x1],"b":[x0,x1],"y":[y0,y1]}]` (half-open pixel ranges: A's columns, B's columns, the shared row band; several targets per image). Measure a PNG that has no annotation drawn on it: the unannotated `raw/..__tight.png` twin, or a crop with no overlay.
+- Offline from DOM rects, for a row `interact.js` captured (hover, drawer): in the same call, `eval` the two rects (`getBoundingClientRect` as `[x,y,w,h]`) and take a viewport `screenshot`, then `node scripts/align.js --image shot.png --rects rects.json [--origin x,y]` with `[{"name":"drawer","a":[x,y,w,h],"b":[x,y,w,h]}]` (`--origin` is the page position of the PNG's top-left when it is a crop). Ranges are the rects rounded outward and the band is both rects plus `--pad` px (default 2).
+- Live, one call: `node scripts/align.js --profile <p> --url URL --target '<css>' --part-a '<css>' --part-b '<css>' [--hover '<css>'] [--viewport 1440x900] [--ready CSS | --wait-for CSS] [--out-dir DIR --name BASE]`. It opens a fresh tab, hovers `--hover` (else scrolls `--target` into view), reads both rects, takes a viewport PNG (`<name>__<W>x<H>__align.png`) and measures it. One viewport per call; call again per width. Output has `rects` (viewport px) and `image` (path, sha256).
+- A result with `warnings` means the box border and the background disagree: ink outvoted the background because the ranges are cut tight around solid blocks. Widen the ranges or band before trusting it. Real glyphs do not trigger it.
+- `--assert` exits 6 when any case is not PASS (the full result stays in `error.details`). Without it a FAIL is a normal `ok: true` result to read.
+- Re-verify with `node fixtures/test-align.mjs` (offline part: `--offline-only`, node only; live part starts its own throwaway browser and fixture server). `fixtures/align-corpus/` holds frozen real captures with `manifest.json` (sha256) and `cases.json` (ranges and expected offsets); never edit or regenerate them.
+
 ## Interaction steps
 
 `interact.js` reuses the current tab, so a login flow can span several calls. It stops at the first failing step and reports `failedStep`.
@@ -172,6 +185,7 @@ When a step fails, the error is `{"ok": false, "error": {"code", "message", "det
 - `references/one-render.md`: sequential default and opt-in concurrent viewports, `--shots`, `--ready`, `--concurrency`, the blank-capture guard
 - `references/troubleshooting.md`: common failures and fixes
 - `fixtures/blank-corpus/`: frozen real PNGs (4 blank, 9 good) with `manifest.json`; `node fixtures/test-blank-corpus.mjs` checks the detector offline (no browser)
+- `fixtures/align-corpus/`, `fixtures/align.html`, `fixtures/test-align.mjs`: frozen OND-84 PNGs (`manifest.json` sha256, `cases.json` ranges and expected offsets), a block fixture page served at `/align` by `fixtures/serve.js`, and the offline plus live test of `align.js`
 - `fixtures/`: a local test page and server plus `run-all.sh`, `run-extra.sh`, `run-persist.sh`, `run-annotate.sh` to re-verify the scripts after any change. `run-one-render.sh` and `run-compat.sh` need a throwaway browser: `BCDP_HOME=<tmp dir>`, `node scripts/browser.js start --port <free port>`, then `PORT=<free port> OLD=<base copy of this folder> bash fixtures/run-one-render.sh [OUT_DIR]` and `PORT=<free port> bash fixtures/run-compat.sh <base copy of this folder> [OUT_DIR]`. They start their own fixture servers and never use a real site
 - `<data-root>/log/browser-cdp/LOG.md`: usage log, keep updating
 

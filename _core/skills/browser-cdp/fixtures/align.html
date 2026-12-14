@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Align fixture</title>
+<style>
+  /* Blocks, not text, so the measured offsets do not depend on installed fonts. Each row is 200 x 60 px at an integer y (row n starts at 60*n).
+     Part B is the 10 px block at x 40, y 15..24 (ink middle 19.5). Part A is the small block at x 10; its top decides the offset. */
+  html, body { margin: 0; background: #111; }
+  .case { position: relative; width: 200px; height: 60px; background: #111; }
+  .a, .b, .ul { position: absolute; background: #fff; }
+  .a { left: 10px; top: 17px; width: 6px; height: 6px; }            /* rows 17..22, middle 19.5: level */
+  .b { left: 40px; top: 15px; width: 10px; height: 10px; }
+  #c-low .a { top: 19px; }                                            /* middle 21.5: +2.0 */
+  #c-high .a { top: 16px; }                                           /* middle 18.5: -1.0 */
+  #c-half .a { top: 18px; height: 5px; }                              /* rows 18..22, middle 20: +0.5 */
+  #c-fract .a { top: 17.5px; }                                        /* fractional rect; Chrome snaps the paint to whole pixels */
+  #c-small .a { top: 18px; width: 3px; height: 3px; }                 /* rows 18..20, middle 19: -0.5 */
+  #c-underline .bw { position: absolute; left: 40px; top: 15px; width: 10px; height: 14px; }
+  #c-underline .b { left: 0; top: 0; }
+  #c-underline .ul { left: 0; top: 12px; width: 10px; height: 2px; }  /* an underline below B: a shorter ink run, dropped */
+  #c-light { background: #fafafa; }
+  #c-light .a, #c-light .b { background: #000; }                      /* dark ink on a light background */
+  #c-adjacent .a { left: 20.4px; width: 6.2px; }                      /* x 20.4..26.6, B starts 2 px later at 28.6 */
+  #c-adjacent .b { left: 28.6px; width: 4px; }
+  #c-dense .a { left: 20.4px; width: 6.2px; }                         /* same, but B is a 10 px block: ink outvotes the background (warning) */
+  #c-dense .b { left: 28.6px; }
+  #c-hover .a { top: 17px; }
+  #c-hover:hover .a { top: 20px; }                                    /* the row only looks like this under the pointer: +3.0 */
+</style>
+</head>
+<body>
+<div class="case" id="c-level"><div class="a"></div><div class="b"></div></div>
+<div class="case" id="c-low"><div class="a"></div><div class="b"></div></div>
+<div class="case" id="c-high"><div class="a"></div><div class="b"></div></div>
+<div class="case" id="c-half"><div class="a"></div><div class="b"></div></div>
+<div class="case" id="c-fract"><div class="a"></div><div class="b"></div></div>
+<div class="case" id="c-small"><div class="a"></div><div class="b"></div></div>
+<div class="case" id="c-underline"><div class="a"></div><div class="bw"><div class="b"></div><div class="ul"></div></div></div>
+<div class="case" id="c-light"><div class="a"></div><div class="b"></div></div>
+<div class="case" id="c-adjacent"><div class="a"></div><div class="b"></div></div>
+<div class="case" id="c-dense"><div class="a"></div><div class="b"></div></div>
+<div class="case" id="c-hover"><div class="a"></div><div class="b"></div></div>
+</body>
+</html>
