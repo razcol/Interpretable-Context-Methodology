@@ -66,6 +66,8 @@ Each element shot's JSON has `capture.clip` (page x, y, width, height). Keep it 
 
 On a page that needs no login, the clean page is the baseline. Use `--timeout 120000` on the first call to a page; the first compile takes about 30 seconds. A baseline is a screenshot, not a check: no row is PASS or FAIL here, and an `assert_*` step is not run.
 
+Live data that cannot discriminate. When a captured row's bug does not show on the live route (for example every card already has 3 bullets, so heights already match; fewer than 4 items, so slider arrows are hidden; no empty or error state), the baseline is still kept, and the record names the row on a `- needs-mock-data: row <N> (<reason>)` line (one line per row, see "Record"). Do not edit code, add a mock point or mock anything here. Stage 05 reads these lines and runs the data-override mock on its own (`../../05-verify/references/verify-steps.md` "Temporary override"), without asking the user. Judge from the opened shot and the plan row's data need (`../../03-plan/references/plan-shape.md` "Live data check"); when unsure, record it.
+
 A baseline of a section the clean branch does not have yet (new component) is expected to be missing: `ELEMENT_NOT_FOUND` with a `--selector` row is "Not captured: not on the clean branch", not an error. Capture the full page for that row only when the row has no selector.
 
 ### Pages behind a login
@@ -129,6 +131,10 @@ version: 1
 
 ## Not captured
 <Each row with the reason (not on the clean branch, needs login, form row, server failed). Or none.>
+
+## Needs mock data
+- needs-mock-data: row <N> (<reason, for example live route has 2 trims with 3 bullets each, so card heights already match>)
+<One line per row, or none.>
 ```
 
 One `- capture:` line per captured shot, under the table: `rect=<x>,<y>,<w>,<h>` is `capture.clip` (page pixels), `viewport` the width, `selector` the row's selector. A viewport-only shot has no `rect=` and no `selector=`. Stage 05 replays each rect with `--context-rect`.

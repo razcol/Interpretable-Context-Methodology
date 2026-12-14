@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Checks screenshot annotations (scripts/annotate.js) through screenshot.js, interact.js and diff.js, then context framing (fixtures/test-framing.mjs).
+# Checks screenshot annotations (scripts/annotate.js) through screenshot.js, interact.js and diff.js, then context framing (fixtures/test-framing.mjs)
+# and multi-element annotations with RTL-safe labels (fixtures/test-annotate-multi.mjs).
 # Prereq: node scripts/browser.js start. The fixture server is started here when nothing answers on port 8765.
 # Usage: bash fixtures/run-annotate.sh [OUT_DIR]. Prints one line per check and exits 1 when any check fails.
 set -u
@@ -82,5 +83,8 @@ check  usage-code "$OUT/bad-type.json" 'j.ok===false && j.error.code==="USAGE"'
 
 # (4) context framing and off-target annotations (W8): diff(annotated, unannotated twin) is empty inside the target rounded outward by 1 px
 if node fixtures/test-framing.mjs "$U" "$OUT/framing" > "$OUT/test-framing.log" 2>&1; then pass "test-framing ($(grep -c '^ok' "$OUT/test-framing.log") checks)"; else bad "test-framing (see $OUT/test-framing.log)"; grep '^FAIL' "$OUT/test-framing.log"; fi
+
+# (5) multi-element annotations (all, measure, guide-y/guide-x) and RTL-safe labels on fixtures/annotate-multi.html
+if node fixtures/test-annotate-multi.mjs "$U" "$OUT/multi" > "$OUT/test-annotate-multi.log" 2>&1; then pass "test-annotate-multi ($(grep -c '^ok' "$OUT/test-annotate-multi.log") checks)"; else bad "test-annotate-multi (see $OUT/test-annotate-multi.log)"; grep '^FAIL' "$OUT/test-annotate-multi.log"; fi
 
 exit $fail

@@ -96,7 +96,7 @@ version: 1
 - left out: <released paths that are not staged paths, or none>
 - added after handoff: <paths, or none>
 - pushed: <yes, origin/<branch> | no (commit only) | no (checkpoint: hook changed <files>)>
-- mock: <each row `#` with `PASS (mock)` or `FAIL (mock)` from `verify-report.md`, with `override` or `harness`, or none>
+- mock: <each row `#` with `PASS (mocked data)`, `FAIL (mocked data)`, `PASS (mock)` or `FAIL (mock)` from `verify-report.md`, with `override` or `harness`, or none>
 - version: v<N> (tree <id>, commit <id>)
 - PR: <link | no PR link for this repo, target <PR target> | not pushed | skipped (base <base ref>: <commit | local branch not on origin | local branch has <n> commits not on origin/<base> | branch created from <short hash>, <m> commits not on origin/<base> | branch point not recorded>)>
 - PR opened: <number or URL | none yet>

@@ -22,7 +22,7 @@ Run this first, before any server and before step 0's early return, so every rep
 
 ## Write scope
 
-Everything this stage writes goes under `R` (`<runs>/<RUN>/05-verify/`). One exception: the mock-point files of step 3a, edited in the work tree and restored before the stage returns ("Temporary override"; their backup stays under `R`), and the temporary harness file of `mock-harness.md`, created in the work tree and removed by `harness_guard.py remove` before the stage returns. Do not write `/tmp/*.json` scratch files: pass JSON inline (`--steps '[...]'`) or keep a temporary file inside `R`. Stage 05 workers do not append to `log/browser-cdp/LOG.md` or any other skill log; the orchestrator owns logs.
+Everything this stage writes goes under `R` (`<runs>/<RUN>/05-verify/`). One exception: the mock-point files and the changed files restored from `<base ref>` for a Mock Before, all of step 3a, edited in the work tree and restored before the stage returns ("Temporary override"; their backup stays under `R`, the mock data under `R/mock-data/`), and the temporary harness file of `mock-harness.md`, created in the work tree and removed by `harness_guard.py remove` before the stage returns. Do not write `/tmp/*.json` scratch files: pass JSON inline (`--steps '[...]'`) or keep a temporary file inside `R`. Stage 05 workers do not append to `log/browser-cdp/LOG.md` or any other skill log; the orchestrator owns logs.
 
 ## Lint
 
@@ -72,7 +72,7 @@ Extra widths: besides the plan's widths, check one width between each adjacent p
 Change and keep rows, only when `plan.md`'s checklist has a `Kind` column (a plan without one keeps the rules above and in "Annotated screenshots"). Open each after-shot and its baseline `03b-baseline/shots/row<N>__<W>x<H>.png` at every checked width:
 
 - A `kind: change` row whose after-shot matches its baseline at a checked width is FAIL with "after matches baseline at <W>", unless its plan row says `cannot discriminate: <reason>` (then judge it on the acceptance line alone and copy the reason into Evidence).
-- When the data that would show the change is missing, the "Before NOT VERIFIED" steps apply first, and the row may then be NOT VERIFIED, naming the missing data.
+- When the data that would show the change is missing (live data cannot reproduce or discriminate the row), the "Before NOT VERIFIED" steps apply first, then the "Temporary override" mock runs on its own, with no user request. The row stays NOT VERIFIED only when the mock cannot run or lacks a Mock Before, naming why.
 - A `kind: keep` row with a baseline passes only when its after-shot matches the baseline.
 - "Matches" is your judgment from the opened screenshots, not a pixel diff. Evidence says what was compared (the baseline file and the width) and names the difference, or says "matches baseline at <W>".
 
@@ -86,7 +86,24 @@ Every UI-changing row's post-change screenshot is annotated through browser-cdp'
 - **Scoped, never the whole page**: the evidence shot frames the changed region, the changed element's section through `--selector` or an element `screenshot` step, or a crop of that section's box. A full-page shot is not evidence.
 - **Only evidence in `shots/`**: `05-verify/shots/` holds exactly one reviewer image per row and width (`row<N>__<W>x<H>.png`, plus named variants such as `row<N>-<variant>__<W>x<H>.png`). The tight unannotated twin `raw/row<N>__<W>x<H>__tight.png`, full-page captures, uncropped sources, aborted tries and measure images go to `05-verify/raw/`. `evidence_html.py` pairs only the `shots/` reviewer images of both stages; it never reads `raw/`, and lists any other name or subfolder file by path.
 - **Accuracy**: highlight only the affected or modified region(s). No full-page boxes, no overlapping labels, nothing that covers critical context.
-- **Check the JSON**: every entry of the `annotations` array must show `applied: true`. When a selector missed, refine it and re-capture; when no DOM selector fits (for example a pure image or canvas change), say why in `verify-report.md`.
+- **Check the JSON**: every entry of the `annotations` array must show `applied: true`. When a selector missed, refine it and re-capture; when no DOM selector fits (for example a pure image or canvas change), say why in `verify-report.md`. `applied: true` only proves a mark was drawn: "Semantic annotations" below decides whether it proves the row.
+
+### Semantic annotations
+
+The mark shows the property the acceptance line tests, on the elements that carry it. Take it from the plan row's `; annotate:` hint, else from the line. Never box text or a price inside one element to stand for a property of several.
+
+| Row tests | Annotation |
+|-----------|------------|
+| Equal card or box height | `{"type":"box","selector":"<card container, e.g. .carousel-card>","all":true,"measure":"height"}` on every compared card, plus a `guide-y` across them. Labels show the numbers (`h=934px` vs `h=810px`) |
+| Alignment across columns (price, CTA, title at one height) | `all:true` on the aligned elements, plus `guide-y` (rows level) or `guide-x` (columns) |
+| Spacing or gap | `all:true` on the elements either side of the gap, `measure` for the gap |
+| Arrow or control state (disabled, hidden) | one `box` or `arrow` on that control, in the state the row names |
+| Position or overlap (control over content) | `box` on the control and on the content it must not cover |
+
+- **Same marks Before and After.** In a mock pass (and wherever the baseline can be retaken), annotate Mock Before and Mock After with the same selectors and guides, so the change is the only difference (Before `h=934px` vs `h=810px`, After `h=934px` vs `h=934px`). The 03b baseline stays clean.
+- **Unobstructed.** Before the capture, dismiss or scroll clear of cookie bars, fixed bars and chat bubbles (click the banner's accept control in the same fresh context, or scroll the element clear). Never accept a mark that lands on one: re-capture.
+- **Open every shot** and check the mark on the picture: it frames the property the line names, on every compared element, with no box on a cookie bar, no label over key content and no unreadable label (RTL pages reorder digits and Latin: keep labels to numbers and short words). A mark that misses the property is re-captured, even with `applied: true`.
+- When the installed `annotate.js` ignores `all`, `measure` or a guide (it reports `applied: false` or no change), fall back to one `box` per compared element (`:nth-child(<i>)` selectors) and put the measured numbers in Evidence and the labels. A tool gap is named in the report, never hidden.
 - **Compare**: open each post-change screenshot and its baseline `03b-baseline/shots/row<N>__<W>x<H>.png` (when present, read `03b-baseline/baseline-record.md` for rows it skipped), and any ticket attachment. List the differences in Evidence. A row with no baseline says so.
 
 ## Alignment rows
@@ -135,17 +152,24 @@ Before marking a row NOT VERIFIED for lack of data (no record in the state the r
 
 ## Temporary override
 
-Stage 05 step 3a. It applies to a row that is still NOT VERIFIED for lack of data after "Before NOT VERIFIED" and has a mock point: its plan row's Check ends with `; mock point: <file>`, or a `repos.md` Notes line `- <repo> mock point: <file>: <what it overrides>` names one. Never run it without a named mock point.
+Stage 05 step 3a, the data-override mock: the real app code on the real page, only its data overridden. It runs on its own, never on a user request, for each row still NOT VERIFIED for lack of data after "Before NOT VERIFIED" when any holds: the plan row's Check ends with `; mock point: <file>` (or a `repos.md` Notes line `- <repo> mock point: <file>: <what it overrides>` names one); `baseline-record.md` has `- needs-mock-data: row <N> (...)`; or live data cannot reproduce or discriminate the row (the edge case is missing, the after-shot matches the baseline for that reason).
 
-1. Change only the files named as mock points (existing files in the work tree). Before the first edit, copy each one to `R/override-backup/<its path in the work tree>`. Do not stage, install or change any other file.
-2. Make the smallest edit that gives the row its data and run the row's check as in "Checks", at its page and widths, with its screenshots in `R/shots/mock/`. Its sign-in calls (one per page and width) are counted apart from the report's `- sign-ins:` line. The row stays NOT VERIFIED in the primary table; the mock pass table gives it `PASS (mock)` or `FAIL (mock)`. A `FAIL (mock)` row from a named mock point starts the FAIL loop like a FAIL row (`../../../CLAUDE.md` "Orchestrator"); stage 07 lists `FAIL (mock)` as a waiver item, and `PASS (mock)` is not one.
-3. Revert before step 4: copy each backup back over its file. The revert check passes only when `cmp <file> <backup>` matches for every file and `V take $A --compare-tree <the tree from "Version and scope" step 1>` exits 0 with `"equals": true` (the shared exclusion list applies). Any other exit, or `equals` other than `true`, counts as not reverted.
-4. When the check fails, copy the backups back once and check again. When it still fails, write `- override: NOT REVERTED: <files>` (the `cmp` mismatches and what `V diff $A --from-tree <that tree> --to worktree` lists) and `- status: blocked (override not reverted: <files>)`, turn every `PASS (mock)` row into NOT VERIFIED with "override not reverted", keep `R/override-backup/`, and return `blocked: override not reverted`.
-5. Delete `R/override-backup/` only after the check passes.
+No mock point is no reason to stop. When the data boundary in the real app is clear (the prop, fetch or client component where the page gets that data), name it, with its lines, in `verify-report.md` and use it. The row stays NOT VERIFIED only when no clear boundary exists (several services, a gated API, data that needs a write); the report says so.
 
-No mock point and a page that does not render: a `mockable: yes` row falls back to the harness route in `mock-harness.md` (its steps, control check, `harness_guard.py` cleanup and the `blocked: harness not removed` return).
+1. Prepare. Write the smallest data override that gives the row its edge case (for example 4 trims with 5/2/5/3 bullets) and save it in `R/mock-data/` as `override.patch` (a unified diff of the mock point) or `mock-payload.json` (the data). Before the first edit, copy each file to be touched, the mock points and, for the Mock Before, the changed files, to `R/override-backup/<its path in the work tree>`. Do not stage, install or change any other file.
+2. Mock Before: the unchanged `<base ref>` code with the override. Restore only the changed files from `<base ref>` (`git -C <work tree> show <base ref>:<path>` over each; a file new in the diff is moved to its backup and left out), then apply the override. Or, only when that is impractical, use a clean temporary worktree at `<base ref>` plus the override, on this run's own ports and under `R`. Capture the row at its page and widths into `R/shots/mock/before/row<N>__<W>x<H>.png`, annotated as "Semantic annotations" says. Open each shot: the bug must show (for example `h=934px` vs `h=810px`). When it does not, the data does not discriminate: change the override once (more extreme data), and when it still does not, there is no Mock Before and the row stays NOT VERIFIED, naming why.
+3. Mock After: the fixed code with the same override. Put the changed files back from their backups, apply the same override again, and capture the same page, widths, selectors, annotations and framing into `R/shots/mock/after/row<N>__<W>x<H>.png`. Its sign-in calls (one per page, width and side) are counted apart from the report's `- sign-ins:` line.
+4. Result of the row, in the primary table (never a second table):
+   - Mock Before reproduces the bug and Mock After shows the fix: `PASS (mocked data)`. It is verified proof (real code, real page, data mocked) and is counted as verified, with the badge always written out.
+   - Mock Before reproduces and Mock After does not show the fix: `FAIL (mocked data)`, which starts the FAIL loop like a FAIL row (`../../../CLAUDE.md` "Orchestrator"). Stage 07 lists it as a waiver item.
+   - No Mock Before (the bug did not reproduce on the base code): never `PASS (mocked data)`. The row stays NOT VERIFIED with the reason.
+5. Revert before step 4 of the stage: copy each backup back over its file. The revert check passes only when `cmp <file> <backup>` matches for every file, `git -C <work tree> status --short` equals what it printed before step 1, and `V take $A --compare-tree <the tree from "Version and scope" step 1>` exits 0 with `"equals": true` (the shared exclusion list applies). Any other exit, or `equals` other than `true`, counts as not reverted. `R/mock-data/` and the shots stay.
+6. When the check fails, copy the backups back once and check again. When it still fails, write `- override: NOT REVERTED: <files>` (the `cmp` mismatches and what `V diff $A --from-tree <that tree> --to worktree` lists) and `- status: blocked (override not reverted: <files>)`, turn every `PASS (mocked data)` row into NOT VERIFIED with "override not reverted", keep `R/override-backup/`, and return `blocked: override not reverted`.
+7. Delete `R/override-backup/` only after the check passes.
 
-On a scoped re-verify ("Version and scope" step 2) no mock row is carried: `reverify_scope.py` reads only the primary table, and step 3a runs again for every NOT VERIFIED row it applies to.
+An isolated component harness is not this: no mock point and a page that does not render, a `mockable: yes` row falls back to the harness route in `mock-harness.md` (its steps, control check, `harness_guard.py` cleanup and the `blocked: harness not removed` return). It stays `PASS (mock)` / `FAIL (mock)` in its own mock pass table, because it does not run the full page.
+
+On a scoped re-verify ("Version and scope" step 2) nothing mocked is carried: `reverify_scope.py` carries only a primary Result that is exactly `PASS`, so a `PASS (mocked data)` row runs again (the override is applied again) like any other row it does not carry.
 
 ## Report
 
@@ -161,23 +185,25 @@ version: 1
 - lint: <result> (an ignored JSON or config file is a no-op, not a failure)
 - review: <verdict of 04b-review/review.json> at <reviewedTo>, <N> open findings (<K> with behaviourChange: true) | not run (older run)
 - sign-ins: <N> (add `(1 retry on <page>)` when a page was retried once after an aborted call, or `(1 retry on <page>, other data)` after a retry for other data; at most one retry per page and width)
-- result: <N PASS, N FAIL, N NOT VERIFIED> (when a mock pass ran, an override or a harness, append `. Mock pass below: N PASS (mock), N FAIL`)
+- result: <N PASS (L live, K mocked data), N FAIL, N NOT VERIFIED> (write `N PASS` alone when K is 0; N counts `PASS` and `PASS (mocked data)` rows, FAIL counts `FAIL` and `FAIL (mocked data)`. When a harness pass ran, append `. Mock pass below: N PASS (mock), N FAIL`)
 - version: v<M> (tree <id>)
 - scope: <rows re-run, new rows included> re-run, <rows carried> carried (<fullReason, the step 1 or 2 reason, or "scoped">)
 
 | # | Kind | Line | Check | Result | Verified at | Evidence |
 |---|------|------|-------|--------|-------------|----------|
 | 1 | change | <line> | screenshot 1440, 375 | PASS | v<M> | `shots/row1__1440x900.png` (annotations applied: true), vs baseline `03b-baseline/shots/row1__1440x900.png`: <difference>; matches image-2026...png except <...> |
+| 2 | change | <line> | screenshot 1440 | PASS (mocked data) | v<M> | mocked data, real app code: override `<file:lines>`, data `mock-data/override.patch`; Mock Before `shots/mock/before/row2__1440x900.png` (bug reproduces: <numbers>); Mock After `shots/mock/after/row2__1440x900.png` (<numbers>); same selectors and guides on both |
 
-## Mock pass (temporary override, reverted)
-<Only when step 3a ran. A harness pass is headed `## Mock pass (temporary harness, removed)` and has `- harness:` and `- control:` lines instead of `- override:` (`mock-harness.md` "Report").>
+## Data override (temporary, reverted)
+<Only when step 3a ran a data override. No table: the rows are in the primary table above.>
 
-- override: <file:lines>, backup <05-verify/override-backup/...> (or `NOT REVERTED: <files>`, "Temporary override" step 4)
-- result of the mock pass: N PASS (mock), N FAIL (mock)
+- boundary: <file:lines and why it is the data entry, plan mock point | 03b needs-mock-data | found by stage 05>
+- data: `05-verify/mock-data/<override.patch | mock-payload.json>`
+- before: <base ref> code with the override, bug reproduced: <yes, numbers | no, why>
+- override: <file:lines>, backup <05-verify/override-backup/...> (or `NOT REVERTED: <files>`, "Temporary override" step 6); revert check: cmp matched, tree equals true
 
-| # | Kind | Line | Check | Result | Verified at | Evidence |
-|---|------|------|-------|--------|-------------|----------|
-| 2 | change | <line> | screenshot 1440 | PASS (mock) | v<M> | override <file:lines> (or harness `<route>`, control passed): <what it set>; `shots/mock/row2__1440x900.png` ... |
+## Mock pass (temporary harness, removed)
+<Only when `mock-harness.md` ran: `- harness:` and `- control:` lines (`mock-harness.md` "Report"), `- result of the mock pass: N PASS (mock), N FAIL (mock)`, and a table whose Result is `PASS (mock)` or `FAIL (mock)`. An isolated component, not the full page.>
 
 ## Console and page errors
 <New errors per URL, or none.>
@@ -188,4 +214,4 @@ version: 1
 
 `Kind` is copied from the plan's checklist row (`change` when the plan has no Kind column). `Verified at` is `v<M>` for every row run in this pass, and the previous value for a carried row. A report with no `Verified at` column (a run from before versions) has no previous version: every row runs.
 
-The `- result:` counts are the primary table only. `tools/evidence_html.py` reads both shapes of the line and counts the mock pass (a heading containing "Mock pass" and its table of `PASS (mock)` or `FAIL (mock)` rows) apart: a mock row never counts in the primary counts. It embeds `shots/mock/*` in that section, and `reverify_scope.py` carries only a primary Result that is exactly `PASS`.
+The `- result:` counts are the primary table only, and a `PASS (mocked data)` row is in them (verified, with its badge and the `L live, K mocked data` split). `tools/evidence_html.py` reads that table and line as plain PASS and FAIL, and counts the harness mock pass (a heading containing "Mock pass" and its table of `PASS (mock)` or `FAIL (mock)` rows) apart: a harness row never counts in the primary counts. It embeds the top level of `shots/mock/*` in that section, and `reverify_scope.py` carries only a primary Result that is exactly `PASS`.

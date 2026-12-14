@@ -68,8 +68,8 @@ Branch `<branch>` in `<work tree>`, nothing staged or committed. Diff against `<
 
 Review: <APPROVED | CHANGES_REQUESTED> at <reviewedTo><only when findings are open: ; open: one line each, `<severity> <fileLine>: <problem>`> | Review: not run (older run)
 
-Checklist: <N> of <M> passed<only when a mock pass ran: (+<K> PASS (mock))>. Report: `<abs runs>/<RUN>/05-verify/verify-report.md`.
-Before (Baseline) vs. Annotated After, one click: [`evidence.html`](<wslPath>) (Windows: `<wslPath>`; Linux: `<html path>`). Raw files: `<abs runs>/<RUN>/05-verify/shots/` (after) and `<abs runs>/<RUN>/03b-baseline/shots/` (before, when present).
+Checklist: <N> of <M> verified (<L> live, <K> mocked data) | <N> of <M> passed (when K is 0)<only when a harness pass ran: (+<H> PASS (mock))>. Report: `<abs runs>/<RUN>/05-verify/verify-report.md`.
+Before (Baseline) vs. Annotated After, one click: [`evidence.html`](<wslPath>) (Windows: `<wslPath>`; Linux: `<html path>`). Raw files: `<abs runs>/<RUN>/05-verify/shots/` (after) and `<abs runs>/<RUN>/03b-baseline/shots/` (before, when present).<only when K is above 0: Mocked data (real app code, data overridden), Before and After: `<abs runs>/<RUN>/05-verify/shots/mock/before/`, `<abs runs>/<RUN>/05-verify/shots/mock/after/`; the data: `<abs runs>/<RUN>/05-verify/mock-data/`.>
 
 Next:
 - `approve <KEY>[ on <base>][ as <label>]`: commit, push, and give you the PR link against `<PR target>`
@@ -80,7 +80,9 @@ Next:
 
 The evidence line is in every message: ready, not ready, and "Server stopped" (the page is built from the shots that exist, or the line says it was not built). Every path in the message is absolute, with `<abs runs>` the full `<runs>` path expanded. Never write `runs/<RUN>/...` relative.
 
-Checklist: N and M count the primary table only. When `verify-report.md` has a mock pass (its `- result:` line has `Mock pass below: <K> PASS (mock), ...`), the line reads `Checklist: <N> of <M> passed (+<K> PASS (mock)).`; a `FAIL (mock)` row never lowers N. `evidence.html` embeds `05-verify/shots/mock/*` inside its mock pass section (never under "Other files (not compared)"), so the primary counts stay closed and the `+K PASS (mock)` stays apart. `handoff.md` gives the same count on its `- checklist:` line; an older `handoff.md` has no such line, and no stage reads it.
+Checklist: N and M count the primary table only. `PASS` rows are live (L); `PASS (mocked data)` rows are verified proof on overridden data with a Mock Before and a Mock After (K), counted in N, never listed under **Not verified**, and never a waiver item. The line reads `Checklist: <N> of <M> verified (<L> live, <K> mocked data).` and `Checklist: <N> of <M> passed.` when K is 0. A `FAIL (mocked data)` row is listed under **Not passing** like a FAIL. When `verify-report.md` has a harness pass (its `- result:` line has `Mock pass below: <H> PASS (mock), ...`), the line ends `(+<H> PASS (mock))` apart from N, and a `FAIL (mock)` row never lowers N. `evidence.html` embeds `05-verify/shots/mock/*` inside its mock pass section (never under "Other files (not compared)"), so the harness `+H PASS (mock)` stays apart. `handoff.md` gives the same count on its `- checklist:` line; an older `handoff.md` has no such line, and no stage reads it.
+
+Mocked shots. A mocked-data row is described as `PASS (mocked data)` wherever it is named, with what was mocked in a clause (for example "4 trims with 5/2/5/3 bullets") and its Mock Before and Mock After. When the user asks for PR screenshots or a per-bullet summary, give the Mock Before and Mock After of each mocked row, each with a subtle `(mocked data)` note next to it, so reviewers know the data was mocked while the app code is real. Never present a mock shot as live.
 
 Include `on <base>` when the run's base differs from the row's Base (or when multiple bases exist for the key), and `as <label>` when the run has a label. `<PR target>` is the root's PR target in `<data-root>/workspaces/ticket-execution/repos.md` when the run's base equals the row's Base, or the run's `<base>` when it is another branch. When the row's PR link is `none` (or cannot be rewritten for the run's `<base>`), the `approve` line reads "commit and push; open the PR into `<PR target>` yourself". When the PR is skipped (`../../../shared/repo-rows.md` "Rules", PR skip, checked in `<work tree>` now), the `approve` line reads "commit and push; no PR, because <the case that holds, in one clause: the base is a commit, the local `<base>` is not on origin, the local `<base>` has <n> commits not on `origin/<base>`, `<branch>` was created from a commit with <m> commits not on `origin/<base>`, or the commit `<branch>` was created from is not recorded>", so the handoff does not promise a link. Stage 07's own check at release decides; this line states what 06 found.
 
@@ -133,7 +135,7 @@ version: 1
 - dev artifacts left out: <list or none>
 - schema.prisma: <from dev-server.json "schema">
 - server check: <alive | restarted, alive | stopped, not answering> at <date time>
-- checklist: <N> of <M> passed, or <N> of <M> passed (+<K> PASS (mock)) when a mock pass ran (same count as the message)
+- checklist: <N> of <M> verified (<L> live, <K> mocked data), or <N> of <M> passed when K is 0, plus `(+<H> PASS (mock))` when a harness pass ran (same count as the message)
 - review: <the message's Review line: verdict at reviewedTo, then each open finding of `04b-review/review.json`, LOW included, one line each | not run (older run)>
 - evidence: <wslPath> (Linux: <html path>) | not built: <why>
 - ticket conflicts: <one line each, both sides and the side the change followed | none flagged>

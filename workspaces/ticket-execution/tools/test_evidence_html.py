@@ -1,4 +1,4 @@
-"""Tests for evidence_html.py. Run: python3 -m pytest workspaces/ticket-execution/tools/test_evidence_html.py"""
+"""Tests for evidence_html.py. Run: python3 -m unittest workspaces/ticket-execution/tools/test_evidence_html.py"""
 
 import base64
 import contextlib
@@ -169,7 +169,7 @@ NSS9_RESULT = ('- result: 4 PASS, 0 FAIL, 0 NOT VERIFIED (row 4 PASS covers the 
                'see "Not verified")')
 
 
-def make_run(tmp, before=(), after=(), report=None, baseline=(), extra=()):
+def make_run(tmp, before=(), after=(), report=None, baseline=(), extra=(), mock_before=(), mock_after=(), mock_base=()):
     run = Path(tmp, "runs", "ABC-1")
     for name, data in extra:  # files anywhere in the run folder, for example 05-verify/raw/row1__1440x900__tight.png
         p = run / name
@@ -179,6 +179,13 @@ def make_run(tmp, before=(), after=(), report=None, baseline=(), extra=()):
         p = run / "03b-baseline" / "shots" / name
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(data)
+    for folder, items in ((("05-verify", "shots", "mock", "before"), mock_before),
+                          (("05-verify", "shots", "mock", "after"), mock_after),
+                          (("03b-baseline", "shots", "mock"), mock_base)):
+        for name, data in items:  # paired mock layout: Mock Before / Mock After
+            p = run.joinpath(*folder) / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(data)
     for name, data in before:
         p = run / "01-intake" / "attachments" / name
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -242,7 +249,8 @@ class Checklist(unittest.TestCase):
         rows, counts, summary = self.parse(REPORT)
         self.assertFalse(any("lint" in r["text"] or "result" in r["text"] for r in rows))
         self.assertEqual(summary["reported"],
-                         {"pass": 2, "fail": 1, "notVerified": 1, "passMock": 0, "failMock": 0})
+                         {"pass": 2, "fail": 1, "notVerified": 1, "passMock": 0, "failMock": 0,
+                          "passMockData": 0, "failMockData": 0})
 
     def test_console_error_bullet_not_counted(self):
         rows, counts, _ = self.parse(CONSOLE_REPORT)
@@ -281,7 +289,8 @@ class Checklist(unittest.TestCase):
         self.assertTrue(later["mock"])
         self.assertEqual((later["pass"], later["fail"], later["notVerified"]), (1, 1, 0))
         self.assertEqual(summary["reported"],
-                         {"pass": 1, "fail": 0, "notVerified": 2, "passMock": 1, "failMock": 1})
+                         {"pass": 1, "fail": 0, "notVerified": 2, "passMock": 1, "failMock": 1,
+                          "passMockData": 0, "failMockData": 0})
         self.assertFalse(summary["disagree"])
 
     def test_extra_columns(self):
@@ -298,7 +307,8 @@ class Checklist(unittest.TestCase):
     def test_nss28_result_line(self):
         _, _, summary = self.parse(NSS28_RESULT + "\n")
         self.assertEqual(summary["reported"],
-                         {"pass": 3, "fail": 0, "notVerified": 4, "passMock": 7, "failMock": 0})
+                         {"pass": 3, "fail": 0, "notVerified": 4, "passMock": 7, "failMock": 0,
+                          "passMockData": 0, "failMockData": 0})
 
     def test_nss9_result_line_first_match_only(self):
         _, _, summary = self.parse(NSS9_RESULT + "\n")
@@ -366,14 +376,17 @@ class Cli(unittest.TestCase):
         self.assertIn("ticket.png", text)
         self.assertIn("2 of 4 passed, 1 failed, 1 not verified.", text)
         self.assertEqual(out["checklist"], {"pass": 2, "fail": 1, "notVerified": 1, "disagree": False,
+                                            "passMockData": 0, "failMockData": 0, "verified": 2, "failed": 1,
                                             "reported": {"pass": 2, "fail": 1, "notVerified": 1,
-                                                         "passMock": 0, "failMock": 0},
+                                                         "passMock": 0, "failMock": 0,
+                                                         "passMockData": 0, "failMockData": 0},
                                             "laterPasses": []})
         self.assertIn("&lt;b&gt;links&lt;/b&gt;", text)
         self.assertNotIn("<b>links</b>", text)
         self.assertIn("Content-Security-Policy", text)
+        self.assertIn("default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'", text)
         self.assertIsNone(re.search(r'(src|href)="https?://', text))
-        self.assertNotIn("<script", text)
+        self.assertNotIn("http://", text.replace("http://localhost", ""))
 
     def test_mock_pass_line_on_page(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -509,6 +522,45 @@ class ImageSize(unittest.TestCase):
         self.assertIsNone(evidence_html.image_size("/nonexistent/x.png"))
 
 
+class MockCollect(unittest.TestCase):
+    def test_collect_mock_layouts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = make_run(tmp, after=[("mock/row1__1440x900.png", PNG), ("mock/full/row1__1440x900.png", PNG)],
+                           mock_before=[("row2__1440x900.png", PNG)], mock_after=[("row2__1440x900.png", PNG)],
+                           mock_base=[("row3__375x812.png", PNG), ("bad.png", b"nope")]).resolve()
+            before, after, skipped = evidence_html.collect_mock(run)
+            nested = evidence_html.collect_nested(run)
+        self.assertEqual(sorted(rel(p, run) for p in before),
+                         ["03b-baseline/shots/mock/row3__375x812.png", "05-verify/shots/mock/before/row2__1440x900.png"])
+        self.assertEqual(sorted(rel(p, run) for p in after),
+                         ["05-verify/shots/mock/after/row2__1440x900.png", "05-verify/shots/mock/row1__1440x900.png"])
+        self.assertEqual(skipped, 1)
+        self.assertEqual(nested, ["05-verify/shots/mock/full/row1__1440x900.png"])
+
+
+def rel(p, run):
+    return str(p.relative_to(run))
+
+
+def card(text, n):
+    """The HTML of the card of checklist row n."""
+    m = re.search(rf'<section class="card row" id="row-{n}"[^>]*>.*?</section>', text, re.S)
+    assert m, f"no card for row {n}"
+    return m.group(0)
+
+
+def nav(text):
+    return text.split('<aside class="side">', 1)[1].split("</aside>", 1)[0]
+
+
+def table_report(rows, result="", kind=True):
+    """A primary table. rows: (num, status, label)."""
+    head = ("| # | Kind | Line | Check | Result | Evidence |\n|---|---|---|---|---|---|\n" if kind else HEADER)
+    body = "".join((f"| {n} | change | {label} | screenshot | {st} | ev {n} |\n" if kind
+                    else f"| {n} | {label} | screenshot | {st} | ev {n} |\n") for n, st, label in rows)
+    return f"# ABC-1 verify\n\n{result}\n\n" + head + body
+
+
 class BaselineCli(unittest.TestCase):
     def render_run(self, **kw):
         with tempfile.TemporaryDirectory() as tmp:
@@ -517,36 +569,156 @@ class BaselineCli(unittest.TestCase):
             self.assertEqual(code, 0)
             return out, Path(out["html"]).read_text()
 
+    def test_one_card_per_row_not_per_shared_image(self):
+        same = png(1440, 900, b"same")
+        out, text = self.render_run(
+            report=REPORT, baseline=[("row1__1440x900.png", same), ("row2__1440x900.png", same), ("row4__1440x900.png", same)],
+            after=[("row1__1440x900.png", png(1440, 900, b"a1")), ("row2__1440x900.png", png(1440, 900, b"a2"))])
+        self.assertIn("<h2>Before vs. After</h2>", text)
+        self.assertNotIn("<h2>Screenshots</h2>", text)
+        self.assertEqual(re.findall(r'<section class="card row" id="(row-\d+)"', text), ["row-1", "row-2", "row-3", "row-4"])
+        self.assertNotIn("same Before file", text)
+        # The shared Before bytes are embedded once; the other rows reuse them.
+        self.assertEqual(text.count('src="data:image/png;base64,'), 3)
+        self.assertEqual(text.count("data-ref="), 2)
+        c1, c2, c4 = card(text, 1), card(text, 2), card(text, 4)
+        for c in (c1, c2):
+            self.assertIn("Before <span>", c)
+            self.assertIn("After <span>", c)
+            self.assertLess(c.index("Before <span>"), c.index("After <span>"))
+        self.assertIn("No After shot for this width.", c4)
+        self.assertIn("03b-baseline/shots/row4__1440x900.png", c4)
+        self.assertIn("Baseline screenshots: 3", text)
+        self.assertIn("Verified screenshots: 2", text)
+        self.assertEqual((out["baselineCount"], out["afterCount"]), (3, 2))
+
+    def test_row_card_has_full_task_status_and_notes(self):
+        long_label = "Cards in the same row have equal height, " + "and their price blocks line up " * 8 + "END-OF-TASK"
+        self.assertGreater(len(long_label), 120)
+        out, text = self.render_run(
+            report=table_report([(1, "PASS", long_label), (2, "FAIL", "Button <b>links</b>"), (3, "NOT VERIFIED", "Mobile")]),
+            baseline=[("row1__1440x900.png", png(10, 10, b"b1"))], after=[("row1__1440x900.png", png(10, 10, b"a1"))])
+        c1 = card(text, 1)
+        self.assertIn(long_label, c1)  # never truncated
+        self.assertIn(long_label, nav(text))
+        self.assertIn('<span class="badge PASS" title="PASS">PASS</span>', c1)
+        self.assertIn("<dt>Evidence</dt><dd>ev 1</dd>", c1)
+        self.assertIn("<dt>Check</dt><dd>screenshot</dd>", c1)
+        c2 = card(text, 2)
+        self.assertIn("Button &lt;b&gt;links&lt;/b&gt;", c2)
+        self.assertNotIn("<b>links</b>", text)
+        self.assertIn('badge FAIL', c2)
+        self.assertIn("NOT VERIFIED", card(text, 3))
+        self.assertIn("live screenshots below are context, not proof", card(text, 3))
+
+    def test_sticky_nav_lists_every_row_with_anchor_and_badge(self):
+        out, text = self.render_run(report=REPORT, baseline=[("row1__1440x900.png", PNG)])
+        side = nav(text)
+        for n, label, badge_text in ((1, "Hero title shows", "PASS"), (2, "Button &lt;b&gt;links&lt;/b&gt;", "FAIL"),
+                                     (3, "Mobile layout", "NOT VERIFIED"), (4, "Footer", "PASS")):
+            item = re.search(rf'<a class="navitem" href="#row-{n}"[^>]*>.*?</a>', side, re.S).group(0)
+            self.assertIn(f'<span class="nn">{n}</span>', item)
+            self.assertIn(label, item)
+            self.assertIn(f">{badge_text}</span>", item)
+        self.assertIn("position:sticky", text)
+        self.assertLess(text.index('<aside class="side">'), text.index('id="row-1"'))
+        # Section links point at the collapsed blocks below.
+        for anchor in ("#checklist", "#verify-report"):
+            self.assertIn(f'href="{anchor}"', side)
+            self.assertIn(f'id="{anchor[1:]}"', text)
+
+    def test_filter_pills(self):
+        report = table_report([(1, "PASS", "A"), (2, "PASS (mocked data)", "B"), (3, "FAIL", "C"), (4, "NOT VERIFIED", "D")])
+        out, text = self.render_run(report=report, baseline=[("row1__1440x900.png", PNG)])
+        side = nav(text)
+        for flt, label, n in (("all", "All", 4), ("verified", "Verified", 2), ("mocked", "Mocked data", 1),
+                              ("issues", "Issues / Not verified", 2), ("kind-change", "Change", 4)):
+            self.assertIn(f'data-filter="{flt}">{label} ({n})</button>', side)
+        self.assertNotIn("kind-keep", side)
+        self.assertIn('data-cats="verified kind-change"', card(text, 1))
+        self.assertIn('data-cats="verified mocked kind-change"', card(text, 2))
+        self.assertIn('data-cats="issues kind-change"', card(text, 3))
+        # A table without a Kind column has no Keep / Change pills.
+        out, text = self.render_run(report=REPORT, baseline=[("row1__1440x900.png", PNG)])
+        self.assertNotIn("kind-", nav(text))
+
+    def test_keep_and_change_pills(self):
+        report = table_report([(1, "PASS", "A"), (2, "PASS", "B")]).replace("| 1 | change |", "| 1 | keep |")
+        out, text = self.render_run(report=report, baseline=[("row1__1440x900.png", PNG)])
+        self.assertIn('data-filter="kind-keep">Keep (1)</button>', text)
+        self.assertIn('data-filter="kind-change">Change (1)</button>', text)
+
+    def test_viewport_tabs_inside_one_row_card(self):
+        names = ["row1__375x812.png", "row1__1920x1080.png", "row1__1440x900.png"]
+        out, text = self.render_run(report=REPORT, baseline=[(n, png(5, 5, n.encode())) for n in names],
+                                    after=[(n, png(5, 5, b"a" + n.encode())) for n in names])
+        self.assertEqual(text.count('id="row-1"'), 1)
+        c = card(text, 1)
+        tabs = re.findall(r'<button type="button" class="tab( on)?" data-w="([^"]+)">', c)
+        self.assertEqual([w for _, w in tabs], ["1920x1080", "1440x900", "375x812", "all"])
+        self.assertEqual([on for on, _ in tabs], [" on", "", "", ""])
+        self.assertIn(">All widths</button>", c)
+        self.assertEqual(len(re.findall(r'<div class="vp( on)?" data-w=', c)), 3)
+        self.assertEqual(len(re.findall(r'<div class="vp on" data-w=', c)), 1)
+        self.assertIn('<div class="vp on" data-w="1920x1080"', c)
+        self.assertEqual(c.count("<img "), 6)  # each image once: All widths only shows the panels together
+        self.assertEqual(text.count("<h4 class=\"vph\">"), 3)
+
+    def test_variants_share_the_width_panel(self):
+        out, text = self.render_run(
+            report=REPORT, baseline=[("row1__375x812.png", png(5, 5, b"b")), ("row1-leftmost__375x812.png", png(5, 5, b"b2"))],
+            after=[("row1__375x812.png", png(5, 5, b"a")), ("row1-leftmost__375x812.png", png(5, 5, b"a2"))])
+        c = card(text, 1)
+        self.assertEqual(len(re.findall(r'<div class="vp', c)), 1)
+        self.assertEqual(c.count('<div class="cmp"'), 2)
+        self.assertIn('<span class="vname">Row 1 (leftmost)</span>', c)
+
+    def test_lightbox_and_flip_markup(self):
+        out, text = self.render_run(report=REPORT, baseline=[("row1__1440x900.png", png(5, 5, b"b"))],
+                                    after=[("row1__1440x900.png", png(5, 5, b"a"))])
+        self.assertIn('id="lb"', text)
+        for want in ('data-lb="prev"', 'data-lb="next"', 'data-lb="swap"', 'data-lb="close"', "Esc"):
+            self.assertIn(want, text)
+        self.assertIn('data-mode="side">Side by side</button>', text)
+        self.assertIn("Flip Before↔After</button>", text)
+        self.assertIn('<div class="cmp" data-mode="side">', text)
+        self.assertIn('<figure class="fb">', text)
+        self.assertIn('<figure class="fa on">', text)
+        self.assertEqual(len(re.findall(r'<img class="zoom"', text)), 2)
+        self.assertIn("'Escape'", text)
+        self.assertIn("data-ref", text)  # the script fills reused images
+        self.assertEqual(text.count("<script>"), 1)
+        self.assertNotIn("<script src", text)
+        self.assertIsNone(re.search(r"https?://", re.search(r"<script>.*?</script>", text, re.S).group(0)))
+
+    def test_page_is_offline_with_scripts_allowed_inline_only(self):
+        out, text = self.render_run(baseline=[("row1__1440x900.png", PNG)])
+        self.assertIn("default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'", text)
+        self.assertEqual(evidence_html.CSP, "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'")
+        self.assertIsNone(re.search(r'(src|href)="https?://', text))
+        self.assertNotIn("<link", text)
+        self.assertNotIn(" onclick=", text)
+
     def test_filename_matched_pairing(self):
         out, text = self.render_run(baseline=[("row1__1440x900.png", png(1440, 900, b"b1")), ("row2__375x812.png", png(375, 812, b"b2"))],
                                     after=[("row1__1440x900.png", png(1440, 900, b"a1")), ("ROW2__375x812.png", png(375, 812, b"a2"))])
-        self.assertIn("<h2>Before vs. After</h2>", text)
-        self.assertNotIn("<h2>Screenshots</h2>", text)
-        self.assertEqual(re.findall(r"<h3>([^<]*)</h3>", text), ["Row 1 · 1440x900", "Row 2 · 375x812"])
+        self.assertEqual(re.findall(r'class="card row" id="(row-\d+)"', text), ["row-1", "row-2"])
         self.assertEqual(text.count("Before <span>"), 2)
         self.assertEqual(text.count("After <span>"), 2)
-        self.assertNotIn("No after-shot", text)
-        self.assertNotIn("After only", text)
+        self.assertNotIn("No After shot", text)
         self.assertNotIn("Framing differs", text)
         self.assertEqual(out["framingMismatch"], [])
-        # Before sits left of After inside each card.
-        card = text.split("Row 1 · 1440x900", 1)[1].split("</section>", 1)[0]
-        self.assertLess(card.index("Before <span>"), card.index("After <span>"))
-        self.assertIn("1440x900</span>", card)
+        self.assertIn("1440x900</span>", card(text, 1))
         self.assertIn("Baseline screenshots: 2", text)
         self.assertIn("Verified screenshots: 2", text)
         self.assertIn("Ticket images: 0", text)
         self.assertNotIn("Ticket Reference", text)
+        self.assertIn("(not in the verify table)", card(text, 1))
+        self.assertIn("NOT IN CHECKLIST", card(text, 1))
 
-    def test_card_heading_has_status_and_checklist_line(self):
-        out, text = self.render_run(report=REPORT,
-                                    baseline=[("row1__1440x900.png", png(10, 10, b"b1")), ("row2__1440x900.png", png(10, 10, b"b2"))],
-                                    after=[("row1__1440x900.png", png(10, 10, b"a1")), ("row2__1440x900.png", png(10, 10, b"a2"))])
-        heads = re.findall(r"<h3>(.*?)</h3>", text)
-        self.assertEqual(heads[0], 'Row 1 · 1440x900 · <span class="PASS">PASS</span> · Hero title shows')
-        self.assertEqual(heads[1], 'Row 2 · 1440x900 · <span class="FAIL">FAIL</span> · Button &lt;b&gt;links&lt;/b&gt;')
-        self.assertNotIn("<b>links</b>", text)
-        # The checklist count leads the page, above the cards.
+    def test_count_line_leads_and_is_not_repeated(self):
+        out, text = self.render_run(report=REPORT, baseline=[("row1__1440x900.png", png(10, 10, b"b1"))],
+                                    after=[("row1__1440x900.png", png(10, 10, b"a1"))])
         self.assertLess(text.index("2 of 4 passed, 1 failed, 1 not verified."), text.index("<h2>Before vs. After</h2>"))
         self.assertEqual(text.count("2 of 4 passed"), 1)
 
@@ -557,13 +729,11 @@ class BaselineCli(unittest.TestCase):
             after=[("row1__1440x900.png", png(1440, 1418, b"scoped")), ("full/row1__1440x900.png", png(1440, 14407, b"full"))])
         self.assertEqual(out["framingMismatch"], [])
         self.assertEqual((out["baselineCount"], out["afterCount"]), (1, 1))
-        self.assertEqual(text.count("<img "), 2)
-        self.assertEqual(len(re.findall(r"<h3>", text)), 1)
-        card = text.split("<h3>", 1)[1].split("</section>", 1)[0]
-        self.assertIn("03b-baseline/shots/row1__1440x900.png", card)
-        self.assertIn("05-verify/shots/row1__1440x900.png", card)
-        self.assertNotIn("full/", card)
-        self.assertNotIn("After only", text)
+        self.assertEqual(text.count('<img class="zoom"'), 2)
+        c = card(text, 1)
+        self.assertIn("03b-baseline/shots/row1__1440x900.png", c)
+        self.assertIn("05-verify/shots/row1__1440x900.png", c)
+        self.assertNotIn("full/", c)
         other = text.split("Other files (not compared): 1", 1)[1].split("</details>", 1)[0]
         self.assertIn("05-verify/shots/full/row1__1440x900.png", other)
         self.assertEqual(text.count("full/row1__1440x900.png"), 1)
@@ -575,10 +745,8 @@ class BaselineCli(unittest.TestCase):
             after=[("row1__1440x900__sel-finish.png", png(1440, 520, b"a")), ("row1__1440x900__full.png", png(1440, 9000, b"f"))])
         self.assertEqual((out["baselineCount"], out["afterCount"]), (1, 1))
         self.assertEqual(out["framingMismatch"], [])
-        self.assertEqual(re.findall(r"<h3>([^<]*)</h3>", text), ["Row 1 · 1440x900"])
-        self.assertEqual(text.count("<img "), 2)
-        self.assertNotIn("After only", text)
-        self.assertNotIn("No after-shot", text)
+        self.assertEqual(text.count('<img class="zoom"'), 2)
+        self.assertNotIn("No After shot", text)
         self.assertIn("Other files (not compared): 1", text)
 
     def test_raw_tight_twins_ignored_and_reviewer_shots_paired(self):
@@ -589,7 +757,7 @@ class BaselineCli(unittest.TestCase):
             extra=[("03b-baseline/raw/row1__1440x900__tight.png", png(40, 24, b"bt")), ("05-verify/raw/row1__1440x900__tight.png", png(40, 24, b"at"))])
         self.assertEqual((out["baselineCount"], out["afterCount"]), (1, 1))
         self.assertEqual(out["framingMismatch"], [])
-        self.assertEqual(text.count("<img "), 2)
+        self.assertEqual(text.count('<img class="zoom"'), 2)
         self.assertNotIn("__tight", "".join(re.findall(r"<img [^>]*>", text)))
         self.assertNotIn("Framing differs", text)
         self.assertNotIn("raw/", text)
@@ -600,22 +768,21 @@ class BaselineCli(unittest.TestCase):
             after=[("row1__1440x900.png", png(520, 180, b"a")), ("row1__1440x900__tight.png", png(40, 24, b"t"))])
         self.assertEqual((out["baselineCount"], out["afterCount"]), (1, 1))
         self.assertEqual(out["framingMismatch"], [])
-        self.assertEqual(text.count("<img "), 2)
+        self.assertEqual(text.count('<img class="zoom"'), 2)
         other = text.split("Other files (not compared): 1", 1)[1].split("</details>", 1)[0]
         self.assertIn("05-verify/shots/row1__1440x900__tight.png", other)
 
     def test_canonical_stem_wins_over_sel_suffix_no_sort_accident(self):
-        """A __sel-a duplicate sorts before nothing, but must never be paired instead of (or besides) the canonical file."""
+        """A __sel-a duplicate must never be paired instead of (or besides) the canonical file."""
         out, text = self.render_run(
             baseline=[("row1__1440x900.png", png(400, 200, b"b"))],
             after=[("row1__1440x900.png", png(400, 200, b"a")), ("row1__1440x900__sel-a.png", png(100, 50, b"s"))])
         self.assertEqual(out["framingMismatch"], [])
         self.assertEqual((out["baselineCount"], out["afterCount"]), (1, 1))
-        self.assertEqual(len(re.findall(r"<h3>", text)), 1)
-        self.assertEqual(text.count("<img "), 2)
+        self.assertEqual(text.count('class="card row"'), 1)
+        self.assertEqual(text.count('<img class="zoom"'), 2)
         other = text.split("Other files (not compared): 1", 1)[1].split("</details>", 1)[0]
         self.assertIn("05-verify/shots/row1__1440x900__sel-a.png", other)
-        # Direct callers of pair_by_stem get the same preference.
         pairs = evidence_html.pair_by_stem([Path("row1__1440x900.png")], [Path("row1__1440x900__sel-a.png"), Path("row1__1440x900.png")])
         self.assertEqual(pairs[0][2].name, "row1__1440x900.png")
 
@@ -625,66 +792,54 @@ class BaselineCli(unittest.TestCase):
             after=[("row1__1440x900.png", png(1440, 14407, b"a")), ("row3__375x812.png", png(375, 1060, b"a3"))])
         self.assertEqual(out["framingMismatch"], ["row1__1440x900"])
         self.assertEqual(text.count("Framing differs"), 1)
-        self.assertIn("Framing differs: before 1440x1418, after 1440x14407 (Row 1).", text)
+        self.assertIn("Framing differs: before 1440x1418, after 1440x14407 (Row 1).", card(text, 1))
 
-    def test_unmatched_shots(self):
+    def test_unmatched_shots_stay_on_their_row(self):
         out, text = self.render_run(report=REPORT,
                                     baseline=[("row1__1440x900.png", png(5, 5, b"b1")), ("row2__1440x900.png", png(5, 5, b"b2")),
                                               ("row7__1440x900.png", png(5, 5, b"b7"))],
                                     after=[("row1__1440x900.png", png(5, 5, b"a1")), ("row3-open__375x812.png", png(5, 5, b"a3")),
                                            ("row1__1920x1080.png", png(5, 5, b"a1w"))])
-        self.assertEqual(len(re.findall(r"<h3>Row ", text)), 1)
-        gone = text.split("<h3>No after-shot</h3>", 1)[1].split("</section>", 1)[0]
-        self.assertIn("03b-baseline/shots/row2__1440x900.png (row 2 is in the verify table but has no verified shot)", gone)
-        self.assertIn("03b-baseline/shots/row7__1440x900.png (row 7 is not in the verify table)", gone)
-        extra = text.split("<h3>After only (no matching Before)</h3>", 1)[1].split("</section>", 1)[0]
-        self.assertIn("After only · Row 1 <span>", extra)
-        self.assertIn("After only · Row 3 (open) <span>", extra)
-        self.assertNotIn("Before only", text)
-        self.assertNotIn("Ticket vs verified", text)
-
-    def test_identical_baselines_show_once(self):
-        same = png(1440, 900, b"same")
-        out, text = self.render_run(
-            report=REPORT, baseline=[("row1__1440x900.png", same), ("row2__1440x900.png", same), ("row4__1440x900.png", same)],
-            after=[("row1__1440x900.png", png(1440, 900, b"a1")), ("row2__1440x900.png", png(1440, 900, b"a2"))])
-        self.assertEqual(text.count("<img "), 3)  # one Before, two Afters
-        self.assertEqual(text.count("Before <span>"), 1)
-        self.assertEqual(len(re.findall(r"<h3>Row", text)), 1)
-        self.assertIn("<h3>Row 1, Row 2 · 1440x900 · same Before file</h3>", text)
-        self.assertIn("After · Row 1", text)
-        self.assertIn("After · Row 2", text)
-        self.assertIn("(row 4 is in the verify table but has no verified shot; same file as 03b-baseline/shots/row1__1440x900.png)", text)
-
-    def test_identical_before_and_after_show_once(self):
-        same = png(100, 100, b"s")
-        out, text = self.render_run(baseline=[("row1__1440x900.png", same), ("row2__1440x900.png", same)],
-                                    after=[("row1__1440x900.png", same), ("row2__1440x900.png", same)])
-        self.assertEqual(text.count("<img "), 2)
-        self.assertIn("Row 1, Row 2", text)
+        self.assertEqual(re.findall(r'class="card row" id="(row-\d+)"', text), ["row-1", "row-2", "row-3", "row-4", "row-7"])
+        c1 = card(text, 1)
+        self.assertEqual(len(re.findall(r'<div class="vp', c1)), 2)  # 1920x1080 is After only
+        self.assertIn("No Before shot for this width.", c1)
+        self.assertIn("No After shot for this width.", card(text, 2))
+        self.assertIn("No Before shot", card(text, 3))
+        self.assertIn('<span class="vname">Row 3 (open)</span>', card(text, 3))
+        c7 = card(text, 7)
+        self.assertIn("NOT IN CHECKLIST", c7)
+        self.assertIn("This row number is not in the verify table.", c7)
+        self.assertIn("No screenshots for this row.", card(text, 4))
+        self.assertNotIn("After only (no matching Before)", text)
 
     def test_natural_row_and_width_order(self):
         names = ["row10__375x812.png", "row2__1440x900.png", "row2__375x812.png", "row1__1440x900.png"]
         out, text = self.render_run(baseline=[(n, png(5, 5, n.encode())) for n in names],
                                     after=[(n, png(5, 5, b"a" + n.encode())) for n in names])
-        self.assertEqual(re.findall(r"<h3>([^<]*)</h3>", text),
-                         ["Row 1 · 1440x900", "Row 2 · 375x812", "Row 2 · 1440x900", "Row 10 · 375x812"])
+        self.assertEqual(re.findall(r'class="card row" id="(row-\d+)"', text), ["row-1", "row-2", "row-10"])
+        self.assertEqual(re.findall(r'class="tab( on)?" data-w="([^"]+)"', card(text, 2)),
+                         [(" on", "1440x900"), ("", "375x812"), ("", "all")])
 
     def test_ticket_reference_is_collapsed(self):
         out, text = self.render_run(before=[("ticket.png", PNG)], baseline=[("row1__1440x900.png", PNG)],
                                     after=[("row1__1440x900.png", png(5, 5, b"a"))])
         self.assertIn("<h2>Before vs. After</h2>", text)
-        self.assertLess(text.index("<h2>Before vs. After</h2>"), text.index("<details><summary>Ticket Reference (1 images)"))
-        self.assertLess(text.index("<h2>Checklist</h2>"), text.index("Ticket Reference"))
+        self.assertLess(text.index("<h2>Before vs. After</h2>"), text.index("<summary>Ticket Reference (1 images)"))
+        self.assertIn('<details id="ticket-ref"><summary>Ticket Reference (1 images)</summary>', text)
         ref = text.split("<summary>Ticket Reference", 1)[1].split("</details>", 1)[0]
         self.assertIn("ticket.png", ref)
         self.assertNotIn("row1__1440x900.png", ref)
         self.assertIn("Ticket images: 1", text)
+        self.assertIn('href="#ticket-ref"', nav(text))
         self.assertEqual((out["beforeCount"], out["afterCount"], out["baselineCount"]), (1, 1, 1))
 
-    def test_report_is_collapsed(self):
+    def test_report_and_checklist_tables_are_collapsed_at_the_bottom(self):
         out, text = self.render_run(report=REPORT, baseline=[("row1__1440x900.png", PNG)])
-        self.assertIn("<details><summary>verify-report.md</summary>", text)
+        self.assertIn('<details id="verify-report"><summary>verify-report.md</summary>', text)
+        self.assertIn('<details id="checklist"><summary>Checklist tables (4 rows)</summary>', text)
+        self.assertGreater(text.index('id="verify-report"'), text.index('id="row-4"'))
+        self.assertGreater(text.index('id="checklist"'), text.index('id="row-4"'))
 
     def test_baseline_count_and_skipped(self):
         out, text = self.render_run(before=[("t.png", PNG), ("tfake.png", b"bad")],
@@ -704,7 +859,8 @@ class BaselineCli(unittest.TestCase):
         other = text.split("Other files (not compared): 2", 1)[1].split("</details>", 1)[0]
         self.assertIn("03b-baseline/shots/notes.png", other)
         self.assertIn("05-verify/shots/row1__1440x900__measure.png", other)
-        self.assertEqual(text.count("<img "), 2)
+        self.assertEqual(text.count('<img class="zoom"'), 2)  # same bytes: one data URI, one data-ref
+        self.assertEqual(text.count('src="data:'), 1)
 
     def test_other_files_escaped_and_capped(self):
         names = [f"full/row{i}__1440x900.png" for i in range(70)] + ["full/<b>.png"]
@@ -715,11 +871,10 @@ class BaselineCli(unittest.TestCase):
 
     def test_baseline_only_run(self):
         out, text = self.render_run(baseline=[("row1__1440x900.png", PNG)])
-        self.assertIn("No after-shot", text)
+        self.assertIn("No After shot for this width.", text)
         self.assertIn("03b-baseline/shots/row1__1440x900.png", text)
         self.assertEqual((out["beforeCount"], out["afterCount"], out["baselineCount"]), (0, 0, 1))
         self.assertIn("Content-Security-Policy", text)
-        self.assertNotIn("<script", text)
 
     def test_baseline_without_row_names_falls_back_to_legacy(self):
         out, text = self.render_run(baseline=[("a.png", PNG)], after=[("a.png", PNG)])
@@ -745,6 +900,13 @@ class BaselineCli(unittest.TestCase):
         self.assertNotIn("Ticket Reference", text)
         self.assertNotIn("Baseline screenshots", text)
 
+    def test_legacy_run_with_report_still_gets_row_navigation(self):
+        out, text = self.render_run(before=[("t.png", PNG)], after=[("a.png", PNG)], report=REPORT)
+        self.assertIn("Ticket vs verified #1", text)
+        self.assertEqual(re.findall(r'class="card row" id="(row-\d+)"', text), ["row-1", "row-2", "row-3", "row-4"])
+        self.assertIn('href="#row-3"', nav(text))
+        self.assertNotIn("No screenshots for this row.", text)
+
     def test_suffixed_folder_title_uses_jira_prefix_when_key_omitted(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = Path(tmp, "runs", "ABC-1--dev--try-a")
@@ -768,7 +930,7 @@ MOCK_SHOT_REPORT = MOCK_REPORT.replace("| 2 | change | B |", "| 10 | change | B 
 
 
 class MockShots(unittest.TestCase):
-    """W7: shots/mock images are embedded in the mock pass, with PASS (mock) and FAIL (mock) badges of their own."""
+    """Mock shots belong to their owning row card, never to a thumbnail grid."""
 
     def render_run(self, report=MOCK_REPORT, **kw):
         with tempfile.TemporaryDirectory() as tmp:
@@ -777,47 +939,134 @@ class MockShots(unittest.TestCase):
             self.assertEqual(code, 0)
             return out, Path(out["html"]).read_text()
 
-    def test_mock_shots_embedded_and_not_in_other(self):
+    def test_paired_mock_before_and_after_in_the_row_card(self):
+        mb, ma = png(1440, 900, b"mb5"), png(1440, 900, b"ma5")
+        out, text = self.render_run(
+            MOCK_REPORT.replace("| 2 | change | B |", "| 5 | change | B |"),
+            mock_before=[("row5__1440x900.png", mb), ("row5__375x812.png", png(375, 812, b"mb5s"))],
+            mock_after=[("row5__1440x900.png", ma), ("row5__375x812.png", png(375, 812, b"ma5s"))])
+        self.assertEqual((out["mockCount"], out["afterCount"], out["baselineCount"]), (4, 0, 0))
+        c = card(text, 5)
+        self.assertIn("Mocked data (real app code)", c)
+        self.assertIn("data:image/png;base64," + base64.b64encode(mb).decode(), c)
+        self.assertIn("data:image/png;base64," + base64.b64encode(ma).decode(), c)
+        self.assertIn("05-verify/shots/mock/before/row5__1440x900.png", c)
+        self.assertIn("05-verify/shots/mock/after/row5__1440x900.png", c)
+        self.assertLess(c.index("Before <span>"), c.index("After <span>"))
+        self.assertEqual(re.findall(r'class="tab( on)?" data-w="([^"]+)"', c), [(" on", "1440x900"), ("", "375x812"), ("", "all")])
+        self.assertNotIn("No Before shot", c)
+        self.assertNotIn("No After shot", c)
+        self.assertNotIn("Unmatched mock", text)
+        self.assertNotIn("Other files (not compared)", text)
+        self.assertIn("Mock screenshots: 4", text)
+        self.assertNotIn('class="grid"', text)
+        self.assertEqual(text.count("data:image/png"), 4)
+
+    def test_mock_is_primary_and_live_is_a_second_tab_in_the_same_card(self):
+        out, text = self.render_run(
+            REPORT, baseline=[("row1__1440x900.png", png(5, 5, b"lb"))], after=[("row1__1440x900.png", png(5, 5, b"la"))],
+            mock_before=[("row1__1440x900.png", png(5, 5, b"mb"))], mock_after=[("row1__1440x900.png", png(5, 5, b"ma"))])
+        self.assertEqual(text.count('id="row-1"'), 1)
+        c = card(text, 1)
+        stabs = re.findall(r'class="tab stab( on)?" data-s="(\w+)">([^<]*)<', c)
+        self.assertEqual(stabs, [(" on", "mock", "Mocked data"), ("", "live", "Live data")])
+        mock_src = c.index('<div class="src on" data-s="mock">')
+        live_src = c.index('<div class="src" data-s="live">')
+        self.assertLess(mock_src, live_src)
+        self.assertIn("mock/before/row1__1440x900.png", c[mock_src:live_src])
+        self.assertIn("03b-baseline/shots/row1__1440x900.png", c[live_src:])
+        self.assertIn("Live data", c[live_src:])
+        self.assertEqual((out["baselineCount"], out["afterCount"], out["mockCount"]), (1, 1, 2))
+        self.assertIn('data-cats="verified mocked"', c)
+
+    def test_mock_before_from_03b_baseline_mock_folder(self):
+        out, text = self.render_run(REPORT, mock_base=[("row1__1440x900.png", png(5, 5, b"mb"))],
+                                    mock_after=[("row1__1440x900.png", png(5, 5, b"ma"))])
+        c = card(text, 1)
+        self.assertIn("03b-baseline/shots/mock/row1__1440x900.png", c)
+        self.assertIn("05-verify/shots/mock/after/row1__1440x900.png", c)
+        self.assertNotIn("No Before shot", c)
+        self.assertEqual(out["mockCount"], 2)
+        self.assertNotIn("Other files (not compared)", text)
+
+    def test_legacy_flat_mock_shots_attach_to_their_row(self):
         shot = png(1440, 900, b"mock10")
         out, text = self.render_run(MOCK_SHOT_REPORT, after=[("row1__1440x900.png", PNG), ("mock/row10__1440x900.png", shot),
                                                               ("mock/row11__375x812.png", png(375, 812, b"m11"))])
         self.assertEqual(out["mockCount"], 2)
         self.assertEqual(out["afterCount"], 1)
         self.assertIn("data:image/png;base64," + base64.b64encode(shot).decode(), text)
-        mock_part = text.split("Mock pass (temporary override", 1)[1]
-        self.assertIn("Mock screenshots (2)", mock_part)
-        self.assertIn("05-verify/shots/mock/row10__1440x900.png", mock_part)
-        self.assertIn('<span class="PASS-MOCK">PASS (mock)</span> <span>1440x900</span>', mock_part)
-        self.assertIn('<span class="FAIL-MOCK">FAIL (mock)</span> <span>375x812</span>', mock_part)
+        c10, c11 = card(text, 10), card(text, 11)
+        self.assertIn("05-verify/shots/mock/row10__1440x900.png", c10)
+        self.assertIn("Mocked data (real app code)", c10)
+        self.assertIn("No Before shot for this width.", c10)
+        self.assertIn('badge PASS-MOCK', c10)
+        self.assertIn('<span class="badge FAIL-MOCK" title="FAIL (mock)">FAIL (mock)</span>', c11)
+        self.assertIn("05-verify/shots/mock/row11__375x812.png", c11)
         self.assertNotIn("Other files (not compared)", text)
-        self.assertEqual(text.count("<img "), 3)
+        self.assertNotIn("Unmatched mock", text)
+        self.assertNotIn('class="grid"', text)
+        self.assertEqual(text.count('<img class="zoom"'), 3)
+        # The legacy rows keep their mock-pass count line and their mock tables.
+        self.assertIn("Mock pass: 1 PASS (mock), 1 FAIL (mock), counted apart from the checklist above.", text)
 
-    def test_mock_shot_order_and_skipped(self):
+    def test_legacy_mock_shot_attaches_to_a_primary_row_with_its_mock_status(self):
+        out, text = self.render_run(MOCK_REPORT, after=[("mock/row2__1440x900.png", PNG), ("mock/row3__1440x900.png", png(5, 5, b"m3"))])
+        c2 = card(text, 2)
+        self.assertIn("05-verify/shots/mock/row2__1440x900.png", c2)
+        self.assertIn('<dt>Mock pass</dt><dd><span class="badge PASS-MOCK" title="PASS (mock)">PASS (mock)</span>', c2)
+        self.assertIn("NOT VERIFIED", c2)
+        self.assertIn("mock pass:", c2)
+        self.assertIn('data-cats="issues mocked', c2)
+        self.assertIn("See the Mocked data view for the proof.", c2)
+        self.assertIn('badge FAIL-MOCK', card(text, 3))
+
+    def test_mock_shot_order_skipped_and_unmatched(self):
         out, text = self.render_run(MOCK_SHOT_REPORT, after=[
             ("mock/row11__1440x900.png", PNG), ("mock/row10__1440x900.png", PNG), ("mock/row2__1440x900.png", PNG),
-            ("mock/bad.png", b"not an image")])
-        self.assertEqual((out["mockCount"], out["skipped"]), (3, 1))
-        names = re.findall(r"05-verify/shots/mock/(row\d+)__", text)
-        self.assertEqual(names, ["row2", "row10", "row11"])
-        self.assertIn("no mock row", text)
+            ("mock/row99__1440x900.png", png(5, 5, b"x")), ("mock/bad.png", b"not an image"), ("mock/notes.png", png(5, 5, b"n"))])
+        self.assertEqual((out["mockCount"], out["skipped"]), (5, 1))
+        self.assertEqual(re.findall(r'class="card row" id="(row-\d+)"', text), ["row-1", "row-3", "row-10", "row-11"])
+        unmatched = text.split('id="unmatched-mock"', 1)[1].split("</section>", 1)[0]
+        self.assertIn("Unmatched mock screenshots (3)", unmatched)
+        self.assertIn("05-verify/shots/mock/row2__1440x900.png", unmatched)  # MOCK_SHOT_REPORT has no row 2
+        self.assertIn("05-verify/shots/mock/row99__1440x900.png", unmatched)
+        self.assertIn("05-verify/shots/mock/notes.png", unmatched)
+        self.assertNotIn("row10__", unmatched)
+        self.assertIn('href="#unmatched-mock"', nav(text))
 
     def test_nested_below_mock_still_listed_as_other(self):
-        out, text = self.render_run(MOCK_SHOT_REPORT, after=[("mock/row10__1440x900.png", PNG), ("mock/full/row10__1440x900.png", PNG)])
+        out, text = self.render_run(MOCK_SHOT_REPORT, after=[("mock/row10__1440x900.png", PNG), ("mock/full/row10__1440x900.png", PNG)],
+                                    mock_after=[("full/row10__1440x900.png", PNG)])
         self.assertEqual(out["mockCount"], 1)
-        self.assertIn("Other files (not compared): 1", text)
+        self.assertIn("Other files (not compared): 2", text)
         self.assertIn("05-verify/shots/mock/full/row10__1440x900.png", text)
+        self.assertIn("05-verify/shots/mock/after/full/row10__1440x900.png", text)
 
-    def test_mock_shots_without_mock_table_still_shown(self):
+    def test_mock_shots_without_a_matching_row_are_unmatched_not_dropped(self):
         out, text = self.render_run(REPORT, after=[("mock/row10__1440x900.png", PNG)])
         self.assertEqual(out["mockCount"], 1)
-        self.assertIn("Mock pass screenshots", text)
+        self.assertIn("Unmatched mock screenshots (1)", text)
+        self.assertIn("05-verify/shots/mock/row10__1440x900.png", text)
         self.assertNotIn("Other files (not compared)", text)
+
+    def test_mock_framing_mismatch_is_flagged(self):
+        out, text = self.render_run(REPORT, mock_before=[("row1__1440x900.png", png(1440, 900, b"b"))],
+                                    mock_after=[("row1__1440x900.png", png(1440, 3000, b"a"))])
+        self.assertEqual(out["framingMismatch"], ["mock/row1__1440x900"])
+        self.assertIn("Framing differs: before 1440x900, after 1440x3000 (Row 1).", card(text, 1))
+
+    def test_mock_duplicate_selector_files_go_to_other(self):
+        out, text = self.render_run(REPORT, mock_after=[("row1__1440x900.png", png(5, 5, b"a")), ("row1__1440x900__sel-x.png", png(5, 5, b"s"))])
+        self.assertEqual(out["mockCount"], 1)
+        self.assertIn("05-verify/shots/mock/after/row1__1440x900__sel-x.png", text.split("Other files (not compared): 1", 1)[1])
 
     def test_primary_table_strict_pass_ignores_pass_mock(self):
         with tempfile.TemporaryDirectory() as tmp:
             rows, counts = evidence_html.parse_checklist(write_report(tmp, PRIMARY_STRAY_MOCK_REPORT))
         self.assertEqual(counts, {"pass": 1, "fail": 0, "notVerified": 1})
         self.assertEqual([r["status"] for r in rows], ["PASS", "PASS (mock)", "NOT VERIFIED"])
+        self.assertEqual(evidence_html.count_mock_data(rows), {"passMockData": 0, "failMockData": 0})
 
     def test_mock_pass_distinct_badges(self):
         out, text = self.render_run(MOCK_REPORT)
@@ -828,7 +1077,91 @@ class MockShots(unittest.TestCase):
         self.assertEqual(out["checklist"]["pass"], 1)
         self.assertEqual(out["checklist"]["laterPasses"][0]["pass"], 1)
         self.assertEqual(out["checklist"]["laterPasses"][0]["fail"], 1)
+        self.assertEqual(out["checklist"]["passMockData"], 0)
 
 
-if __name__ == "__main__":
-    unittest.main()
+def mocked_report(live, mocked, nv, fail_md=0, result=None):
+    rows = [(i, "PASS", f"live task {i}") for i in range(1, live + 1)]
+    rows += [(live + i, "PASS (mocked data)", f"mocked task {live + i}") for i in range(1, mocked + 1)]
+    n = live + mocked
+    rows += [(n + i, "FAIL (mocked data)", f"failing mocked task {n + i}") for i in range(1, fail_md + 1)]
+    n += fail_md
+    rows += [(n + i, "NOT VERIFIED", f"open task {n + i}") for i in range(1, nv + 1)]
+    return table_report(rows, result or "")
+
+
+class MockedDataStatus(unittest.TestCase):
+    def render_run(self, report, **kw):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = make_run(tmp, report=report, **kw)
+            code, out = run_main([str(run)])
+            self.assertEqual(code, 0)
+            return out, Path(out["html"]).read_text()
+
+    def test_pass_mocked_data_counts_as_verified(self):
+        out, text = self.render_run(mocked_report(5, 5, 1), mock_after=[("row6__1440x900.png", PNG)])
+        self.assertIn("10 of 11 verified (5 live, 5 mocked data), 0 failed, 1 not verified.", text)
+        self.assertEqual(text.count("10 of 11 verified"), 1)
+        ck = out["checklist"]
+        self.assertEqual((ck["pass"], ck["fail"], ck["notVerified"]), (5, 0, 1))
+        self.assertEqual((ck["passMockData"], ck["failMockData"], ck["verified"], ck["failed"]), (5, 0, 10, 0))
+        self.assertFalse(ck["disagree"])
+
+    def test_mocked_data_badge_is_distinct_and_row_is_verified_proof(self):
+        out, text = self.render_run(mocked_report(1, 1, 1), mock_before=[("row2__1440x900.png", PNG)],
+                                    mock_after=[("row2__1440x900.png", png(5, 5, b"a"))])
+        c = card(text, 2)
+        self.assertIn('<span class="badge PASS-MD" title="PASS (mocked data)">PASS · mocked data</span>', c)
+        self.assertIn('data-cats="verified mocked kind-change"', c)
+        self.assertIn("Proof uses mocked data on the real app code", c)
+        self.assertIn("Mocked data (real app code)", c)
+        self.assertIn(">PASS · mocked data</span>", re.search(r'<a class="navitem" href="#row-2".*?</a>', nav(text), re.S).group(0))
+        self.assertIn('data-filter="verified">Verified (2)</button>', text)
+        self.assertIn('data-filter="mocked">Mocked data (1)</button>', text)
+        self.assertIn('data-filter="issues">Issues / Not verified (1)</button>', text)
+        self.assertIn(".PASS-MD{", text)
+        self.assertIn('<td class="s PASS-MD">PASS (mocked data)</td>', text)
+
+    def test_fail_mocked_data_counts_as_failed(self):
+        out, text = self.render_run(mocked_report(2, 1, 1, fail_md=1))
+        self.assertIn("3 of 5 verified (2 live, 1 mocked data), 1 failed, 1 not verified.", text)
+        ck = out["checklist"]
+        self.assertEqual((ck["fail"], ck["failMockData"], ck["failed"], ck["verified"]), (0, 1, 1, 3))
+        self.assertIn('data-cats="issues mocked kind-change"', card(text, 4))
+        self.assertIn(">FAIL · mocked data</span>", card(text, 4))
+
+    def test_legacy_count_line_without_mocked_data(self):
+        out, text = self.render_run(REPORT)
+        self.assertIn("2 of 4 passed, 1 failed, 1 not verified.", text)
+        self.assertNotIn("4 verified (", text)
+        self.assertEqual((out["checklist"]["verified"], out["checklist"]["failed"]), (2, 1))
+
+    def test_result_line_with_mocked_data(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = write_report(tmp, "- result: 5 PASS, 5 PASS (mocked data), 1 FAIL (mocked data), 1 NOT VERIFIED\n")
+            self.assertEqual(evidence_html.parse_result_line(p),
+                             {"pass": 5, "fail": 0, "notVerified": 1, "passMock": 0, "failMock": 0,
+                              "passMockData": 5, "failMockData": 1})
+            # Legacy lines are read as before.
+            p = write_report(tmp, "- result: 5 PASS, 0 FAIL, 6 NOT VERIFIED. Mock pass below: 5 PASS (mock), 0 FAIL\n")
+            self.assertEqual(evidence_html.parse_result_line(p)["passMock"], 5)
+            self.assertEqual(evidence_html.parse_result_line(p)["passMockData"], 0)
+
+    def test_result_line_agrees_and_disagrees(self):
+        result = "- result: 1 PASS, 1 PASS (mocked data), 0 FAIL, 1 NOT VERIFIED"
+        out, text = self.render_run(mocked_report(1, 1, 1, result=result))
+        self.assertFalse(out["checklist"]["disagree"])
+        self.assertNotIn("The report's result line says", text)
+        out, text = self.render_run(mocked_report(1, 1, 1, result="- result: 2 PASS, 0 FAIL, 1 NOT VERIFIED"))
+        self.assertTrue(out["checklist"]["disagree"])
+        self.assertIn("The report's result line says 2 PASS, 0 FAIL, 1 NOT VERIFIED; the table rows count "
+                      "1 PASS, 0 FAIL, 1 NOT VERIFIED, 1 PASS (mocked data), 0 FAIL (mocked data).", text)
+
+    def test_mocked_data_in_a_mock_pass_table_folds_into_its_counts(self):
+        report = MOCK_REPORT.replace("| 2 | change | B | screenshot 1440 | PASS (mock)", "| 2 | change | B | screenshot 1440 | PASS (mocked data)")
+        with tempfile.TemporaryDirectory() as tmp:
+            p = write_report(tmp, report)
+            rows, counts = evidence_html.parse_checklist(p)
+            later = evidence_html.report_summary(p)["laterPasses"][0]
+        self.assertEqual(counts, {"pass": 1, "fail": 0, "notVerified": 2})
+        self.assertEqual((later["pass"], later["fail"]), (1, 1))

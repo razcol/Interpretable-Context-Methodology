@@ -5,9 +5,16 @@
 // validated against a strict pattern, so annotation input cannot inject markup or CSS into the page.
 //
 // Annotation schema (JSON array of objects, unknown keys and unknown types are USAGE errors):
-//   {"type":"box",   "selector"?:css, "rect"?:{x,y,width,height}, "badge"?:number|string, "label"?:string, "color"?:string, "padding"?:number}
+//   {"type":"box",   "selector"?:css, "rect"?:{x,y,width,height}, "badge"?:number|string, "label"?:string, "color"?:string, "padding"?:number,
+//                    "all"?:boolean, "measure"?:"height"|"width"|"size"|"top"|"bottom"}
 //   {"type":"arrow", "from"?:{x,y}|css, "to":{x,y}|css, "label"?:string, "color"?:string}
-//   {"type":"badge", "selector"?:css, "x"?:number, "y"?:number, "text":string|number, "position"?:"top-left"|"top-right"|"bottom-left"|"bottom-right", "color"?:string}
+//   {"type":"badge", "selector"?:css, "x"?:number, "y"?:number, "text":string|number, "position"?:"top-left"|"top-right"|"bottom-left"|"bottom-right", "color"?:string, "all"?:boolean}
+//   {"type":"guide-y"|"guide-x", "selector":css, "all"?:boolean, "edge"?:"top"|"bottom"|"center" (guide-y) | "left"|"right"|"center" (guide-x), "label"?:string, "color"?:string}
+// "all": true marks EVERY visible match of the selector (hidden and 0x0 elements are skipped) instead of the first one. In "label", "{n}" becomes the 1-based
+// position of the element; a numeric "badge"/"text" counts up from its value. "measure" appends the element's rendered size or position to the label
+// ("card 1 · h=934px"; top/bottom are document pixels) and is returned in the result. A guide is a dashed line at the chosen edge across the group
+// (the parent's width for one element), with a pill showing the coordinate, or "Δ=24px" / "aligned (0px)" when several elements are compared.
+// Every drawn label is forced to direction:ltr + unicode-bidi:isolate (and dir="ltr"), so "2-bullet card" is never reordered on an RTL page.
 // A box needs "selector" or "rect"; a badge needs "selector" or both "x" and "y". When both are given, the selector wins.
 //
 // Coordinates you pass (rect, points, x/y) are in the capture frame:
@@ -29,11 +36,15 @@ import { probeDomContent, checkBlank } from './blank.js';
 export const OVERLAY_ID = '__bcdp-overlay';
 
 const KEYS = {
-  box: ['type', 'selector', 'rect', 'badge', 'label', 'color', 'padding'],
+  box: ['type', 'selector', 'rect', 'badge', 'label', 'color', 'padding', 'all', 'measure'],
   arrow: ['type', 'from', 'to', 'label', 'color'],
-  badge: ['type', 'selector', 'x', 'y', 'text', 'position', 'color'],
+  badge: ['type', 'selector', 'x', 'y', 'text', 'position', 'color', 'all'],
+  'guide-y': ['type', 'selector', 'all', 'edge', 'label', 'color'],
+  'guide-x': ['type', 'selector', 'all', 'edge', 'label', 'color'],
 };
 const POSITIONS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
+const MEASURES = ['height', 'width', 'size', 'top', 'bottom'];
+const GUIDE_EDGES = { 'guide-y': ['top', 'bottom', 'center'], 'guide-x': ['left', 'right', 'center'] };
 const COLOR_RE = /^(#[0-9a-fA-F]{3,8}|[a-zA-Z]{3,20}|(rgb|hsl)a?\(\s*[\d.\s,%/-]+\))$/;
 const MAX_TEXT = 120;
 
@@ -80,8 +91,16 @@ export function validateAnnotations(list, from = 'annotations') {
     if (unknown.length) throw usage(`${where}: unknown key(s) ${unknown.map((k) => `"${k}"`).join(', ')} for type "${a.type}"`, { allowed: KEYS[a.type] });
     if (a.color !== undefined && (typeof a.color !== 'string' || !COLOR_RE.test(a.color))) throw usage(`${where}: "color" must be a hex, named, rgb() or hsl() color`);
     if (a.selector !== undefined) checkString(a, where, 'selector');
+    if (a.all !== undefined) {
+      if (typeof a.all !== 'boolean') throw usage(`${where}: "all" must be true or false`);
+      if (a.all && a.selector === undefined) throw usage(`${where}: "all": true needs "selector"`);
+    }
     if (a.type === 'box') {
       if (a.selector === undefined && a.rect === undefined) throw usage(`${where}: box needs "selector" or "rect"`);
+      if (a.measure !== undefined) {
+        if (!MEASURES.includes(a.measure)) throw usage(`${where}: "measure" must be one of ${MEASURES.join(', ')}`);
+        if (a.selector === undefined) throw usage(`${where}: "measure" needs "selector"`);
+      }
       if (a.rect !== undefined) {
         const r = a.rect;
         if (!isObj(r) || !['x', 'y', 'width', 'height'].every((k) => isNum(r[k])) || Object.keys(r).some((k) => !['x', 'y', 'width', 'height'].includes(k)) || r.width <= 0 || r.height <= 0) {
@@ -95,6 +114,10 @@ export function validateAnnotations(list, from = 'annotations') {
       if (a.to === undefined) throw usage(`${where}: arrow needs "to"`);
       checkPoint(a.to, where, 'to');
       if (a.from !== undefined) checkPoint(a.from, where, 'from');
+      checkString(a, where, 'label');
+    } else if (a.type === 'guide-y' || a.type === 'guide-x') {
+      if (a.selector === undefined) throw usage(`${where}: ${a.type} needs "selector"`);
+      if (a.edge !== undefined && !GUIDE_EDGES[a.type].includes(a.edge)) throw usage(`${where}: "edge" of ${a.type} must be one of ${GUIDE_EDGES[a.type].join(', ')}`);
       checkString(a, where, 'label');
     } else {
       checkText(a, where, 'text', { required: true });
@@ -446,6 +469,9 @@ function drawOverlay(annotations, frameKind, overlayId, target, framing) {
   const FONT = '600 12px/1 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
   const R = 11; // badge radius
   const MARGIN = 2;
+  // `all: initial` does NOT reset direction or unicode-bidi, so on an RTL page every label would inherit rtl and "2-bullet card" would come out
+  // as "bullet card-2". Force ltr + isolate on the container, the svg and every text element.
+  const BIDI = 'direction:ltr;unicode-bidi:isolate';
 
   document.querySelectorAll(`#${overlayId}`).forEach((n) => n.remove());
 
@@ -485,6 +511,7 @@ function drawOverlay(annotations, frameKind, overlayId, target, framing) {
   const box = document.createElement('div');
   box.id = overlayId;
   box.setAttribute('aria-hidden', 'true');
+  box.setAttribute('dir', 'ltr');
   const fixed = frameKind === 'viewport';
   const css = {
     all: 'initial',
@@ -501,13 +528,16 @@ function drawOverlay(annotations, frameKind, overlayId, target, framing) {
     'z-index': '2147483647',
     display: 'block',
     contain: 'strict',
+    direction: 'ltr',
+    'unicode-bidi': 'isolate',
   };
   for (const [k, v] of Object.entries(css)) box.style.setProperty(k, v, 'important');
   const svg = document.createElementNS(NS, 'svg');
   svg.setAttribute('width', String(W));
   svg.setAttribute('height', String(H));
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
-  svg.style.cssText = 'display:block;position:absolute;left:0;top:0;pointer-events:none;overflow:hidden';
+  svg.setAttribute('dir', 'ltr');
+  svg.style.cssText = `display:block;position:absolute;left:0;top:0;pointer-events:none;overflow:hidden;${BIDI}`;
   box.appendChild(svg);
   de.appendChild(box);
   if (!fixed) {
@@ -527,6 +557,12 @@ function drawOverlay(annotations, frameKind, overlayId, target, framing) {
   const el = (name, attrs, parent = host.cur) => {
     const n = document.createElementNS(NS, name);
     for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+    if (name === 'text') {
+      n.setAttribute('dir', 'ltr');
+      n.setAttribute('direction', 'ltr');
+      n.setAttribute('unicode-bidi', 'isolate');
+      n.style.cssText = `${n.getAttribute('style') || ''};${BIDI}`;
+    }
     parent.appendChild(n);
     return n;
   };
@@ -565,18 +601,75 @@ function drawOverlay(annotations, frameKind, overlayId, target, framing) {
     return { x: left ? r.x : r.x + r.width, y: top ? r.y : r.y + r.height };
   };
 
-  const find = (selector) => {
-    let node;
-    try {
-      node = document.querySelector(selector);
-    } catch {
-      return { error: `invalid selector: ${selector}` };
+  // `known` is an element already resolved by an `all: true` expansion (then the selector is not queried again).
+  const find = (selector, known) => {
+    let node = known;
+    if (!node) {
+      try {
+        node = document.querySelector(selector);
+      } catch {
+        return { error: `invalid selector: ${selector}` };
+      }
     }
     if (!node) return { error: `selector not found: ${selector}` };
     const r = toLocal(node.getBoundingClientRect());
     if (r.width <= 0 && r.height <= 0) return { error: `selector matches a zero-size element: ${selector}` };
-    return { rect: r };
+    return { rect: r, node };
   };
+
+  // ---------------------------------------------------------------- multi-element helpers (all: true, measure, guides)
+  const rnd = (v) => Math.round(v);
+  const fmtN = (v, n) => (typeof v === 'string' ? v.split('{n}').join(String(n)) : v);
+  const isVisible = (n) => {
+    const r = n.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return false;
+    const cs = getComputedStyle(n);
+    return cs.display !== 'none' && cs.visibility !== 'hidden';
+  };
+  // Elements an annotation targets: every visible match (all: true) or the first match (legacy, zero-size is reported later by find()).
+  const resolveNodes = (selector, all) => {
+    let list;
+    try {
+      list = all ? Array.from(document.querySelectorAll(selector)) : [document.querySelector(selector)].filter(Boolean);
+    } catch {
+      return { error: `invalid selector: ${selector}` };
+    }
+    if (!list.length) return { error: `selector not found: ${selector}` };
+    if (!all) return { nodes: list };
+    const vis = list.filter(isVisible);
+    if (!vis.length) return { error: `selector matches no visible element: ${selector}` };
+    return { nodes: vis, total: list.length };
+  };
+  // Rendered size/position of an element in whole px. top/bottom are document pixels (viewport top + scroll offset), so they do not depend on the scroll.
+  const measureNode = (node, kind) => {
+    const r = node.getBoundingClientRect();
+    const values = { height: rnd(r.height), width: rnd(r.width), top: rnd(r.top + sy), bottom: rnd(r.bottom + sy) };
+    if (kind === 'height') return { values: { height: values.height }, text: `h=${values.height}px` };
+    if (kind === 'width') return { values: { width: values.width }, text: `w=${values.width}px` };
+    if (kind === 'size') return { values: { width: values.width, height: values.height }, text: `${values.width}×${values.height}px` };
+    if (kind === 'top') return { values: { top: values.top }, text: `top=${values.top}px` };
+    return { values: { bottom: values.bottom }, text: `bottom=${values.bottom}px` };
+  };
+  // Records the measured values on the result and builds the label text shown on the box ("card 1 · h=934px").
+  const noteMeasure = (a, res, node) => {
+    const m = measureNode(node, a.measure);
+    res.measured = m.values;
+    res.label = [a.label, m.text].filter((t) => t !== undefined).join(' · ');
+  };
+  const unionRect = (rects) => {
+    const x0 = Math.min(...rects.map((r) => r.x));
+    const y0 = Math.min(...rects.map((r) => r.y));
+    const x1 = Math.max(...rects.map((r) => r.x + r.width));
+    const y1 = Math.max(...rects.map((r) => r.y + r.height));
+    return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+  };
+
+  // One entry per annotation: { a, nodes?, error? }. An `all` box/badge or a guide carries its resolved elements; the rest is untouched.
+  const plan = annotations.map((a) => {
+    if ((a.type === 'box' || a.type === 'badge') && a.all && a.selector !== undefined) return { a, ...resolveNodes(a.selector, true) };
+    if (a.type === 'guide-y' || a.type === 'guide-x') return { a, ...resolveNodes(a.selector, Boolean(a.all)) };
+    return { a };
+  });
 
   const intersects = (r) => r.x < W && r.y < H && r.x + r.width > 0 && r.y + r.height > 0;
 
@@ -622,7 +715,15 @@ function drawOverlay(annotations, frameKind, overlayId, target, framing) {
     return v && v.width !== undefined ? shiftRect(v) : null;
   };
   if (off) {
-    for (const a of annotations) {
+    for (const p of plan) {
+      const a = p.a;
+      if (p.nodes) {
+        for (const n of p.nodes) {
+          const f = find(a.selector, n);
+          if (f.rect) kos.push(koOf(f.rect));
+        }
+        continue;
+      }
       const list = a.type === 'box' ? [a.selector !== undefined ? a.selector : a.rect] : a.type === 'badge' ? [a.selector] : [a.to, a.from];
       for (const v of list) {
         const r = v === undefined ? null : targetOf(v);
@@ -710,10 +811,11 @@ function drawOverlay(annotations, frameKind, overlayId, target, framing) {
       let anchorPoint = null;
       if (a.selector !== undefined) {
         res.selector = a.selector;
-        const f = find(a.selector);
+        const f = find(a.selector, a._node);
         if (f.error) return abort(f.error);
         rect = f.rect;
-        node = document.querySelector(a.selector);
+        node = f.node;
+        if (a.measure !== undefined) noteMeasure(a, res, node);
       } else if (a.type === 'box') {
         rect = shiftRect(a.rect);
       } else {
@@ -737,7 +839,7 @@ function drawOverlay(annotations, frameKind, overlayId, target, framing) {
         return res;
       }
       // box
-      const group = makeGroup([{ text: a.badge, min: 2 * R }, { text: a.label }]);
+      const group = makeGroup([{ text: a.badge, min: 2 * R }, { text: res.label !== undefined ? res.label : a.label }]);
       const tiny = rect.width < 28 || rect.height < 28;
       const adjacent = nbs.some((n) => rectGap(n, rect) < 6);
       let form = null;
@@ -871,20 +973,18 @@ function drawOverlay(annotations, frameKind, overlayId, target, framing) {
     return abort('arrow would cross a target');
   };
 
-  const results = [];
-  annotations.forEach((a, index) => {
-    const res = { index, type: a.type };
-    results.push(res);
-    const color = a.color || DEFAULT;
+  // Draws one box / badge / arrow (a = the annotation, or one element of an `all: true` expansion carrying `_node`).
+  const drawOne = (a, res, color) => {
     try {
       if (off) return drawOff(a, res, color);
       if (a.type === 'box') {
         let rect;
         if (a.selector !== undefined) {
           res.selector = a.selector;
-          const f = find(a.selector);
+          const f = find(a.selector, a._node);
           if (f.error) return Object.assign(res, { applied: false, reason: f.error });
           rect = f.rect;
+          if (a.measure !== undefined) noteMeasure(a, res, f.node);
         } else {
           rect = { x: a.rect.x, y: a.rect.y, width: a.rect.width, height: a.rect.height };
         }
@@ -898,11 +998,12 @@ function drawOverlay(annotations, frameKind, overlayId, target, framing) {
           const b = badge(a.badge, c.x, c.y, color);
           labelX = b.x + b.width + 4;
         }
-        if (a.label !== undefined) {
-          const w = Math.ceil(measure(String(a.label))) + 12;
+        const labelText = res.label !== undefined ? res.label : a.label;
+        if (labelText !== undefined) {
+          const w = Math.ceil(measure(String(labelText))) + 12;
           const above = r.y - 20 - 4;
           const y = above >= MARGIN ? above : r.y + r.height + 4; // no room above: below the bottom edge
-          pill(a.label, clamp(labelX, MARGIN, W - w - MARGIN), y, color);
+          pill(labelText, clamp(labelX, MARGIN, W - w - MARGIN), y, color);
         }
         res.applied = true;
         res.rect = rr(rect);
@@ -910,7 +1011,7 @@ function drawOverlay(annotations, frameKind, overlayId, target, framing) {
         let anchor;
         if (a.selector !== undefined) {
           res.selector = a.selector;
-          const f = find(a.selector);
+          const f = find(a.selector, a._node);
           if (f.error) return Object.assign(res, { applied: false, reason: f.error });
           if (!intersects(f.rect)) return Object.assign(res, { applied: false, rect: rr(f.rect), reason: 'outside the capture area' });
           anchor = corner(f.rect, a.position || 'top-left');
@@ -968,6 +1069,191 @@ function drawOverlay(annotations, frameKind, overlayId, target, framing) {
         const minY = Math.min(start.y, end.y);
         res.rect = rr({ x: minX, y: minY, width: Math.max(start.x, end.x) - minX, height: Math.max(start.y, end.y) - minY });
       }
+    } catch (e) {
+      res.applied = false;
+      res.reason = `annotation failed: ${e && e.message ? e.message : String(e)}`;
+    }
+  };
+
+  // ---------------------------------------------------------------- guides (guide-y / guide-x)
+  // A dashed reference line at one edge of the matched element(s). It spans the group (min to max along the line, 8 px beyond each end), or the
+  // parent's extent for a single element. With several elements the pill shows the spread of that edge: "Δ=24px" or "aligned (0px)".
+  // In a framed shot the line is cut wherever it would enter a keep-out rect, so no pixel lands inside a target.
+  const drawGuide = (a, res, color, p) => {
+    const horizontal = a.type === 'guide-y';
+    const edge = a.edge || (horizontal ? 'top' : 'left');
+    res.selector = a.selector;
+    res.edge = edge;
+    if (a.all) res.all = true;
+    if (p.error) return Object.assign(res, { applied: false, reason: p.error });
+    const items = [];
+    let firstError;
+    for (const n of p.nodes) {
+      const f = find(a.selector, n);
+      if (f.rect) items.push({ node: n, rect: f.rect });
+      else if (!firstError) firstError = f.error;
+    }
+    if (!items.length) return Object.assign(res, { applied: false, reason: firstError });
+    if (a.all) {
+      res.matched = items.length;
+      if (p.total > p.nodes.length) res.skippedHidden = p.total - p.nodes.length;
+    }
+    // frame coordinate of the edge, and its document-pixel value (unrounded, for the spread)
+    const frac = edge === 'center' ? 0.5 : edge === 'bottom' || edge === 'right' ? 1 : 0;
+    const refOf = (r) => (horizontal ? r.y + r.height * frac : r.x + r.width * frac);
+    const docOf = (n) => {
+      const r = n.getBoundingClientRect();
+      return horizontal ? r.top + sy + r.height * frac : r.left + sx + r.width * frac;
+    };
+    const refs = items.map((it) => refOf(it.rect));
+    const docs = items.map((it) => docOf(it.node));
+    const spread = Math.max(...docs) - Math.min(...docs);
+    const aligned = spread < 0.5;
+    const along = (r) => (horizontal ? [r.x, r.x + r.width] : [r.y, r.y + r.height]);
+    let spans = items.map((it) => along(it.rect));
+    if (items.length === 1) {
+      const parent = items[0].node.parentElement;
+      if (parent) {
+        const pr = toLocal(parent.getBoundingClientRect());
+        if (pr.width > 0 && pr.height > 0) spans = [...spans, along(pr)];
+      }
+    }
+    const EXT = 8;
+    const limit = horizontal ? W : H;
+    const lo = Math.max(0, Math.min(...spans.map((s) => s[0])) - EXT);
+    const hi = Math.min(limit, Math.max(...spans.map((s) => s[1])) + EXT);
+    const at = refs[0];
+    const lineRect = horizontal ? { x: lo, y: at, width: Math.max(0, hi - lo), height: 0 } : { x: at, y: lo, width: 0, height: Math.max(0, hi - lo) };
+    const shown = () => rr(off ? unshift(lineRect) : lineRect);
+    Object.assign(res, { count: items.length, measured: { [edge]: docs.map(rnd) }, spread: { [edge]: rnd(spread) }, aligned });
+    if (hi <= lo || at < 0 || at > (horizontal ? H : W)) return Object.assign(res, { applied: false, rect: shown(), reason: 'outside the capture area' });
+
+    const coord = items.length > 1 ? (aligned ? 'aligned (0px)' : `Δ=${rnd(spread)}px`) : `${horizontal ? 'y' : 'x'}=${rnd(docs[0])}px`;
+    const text = [a.label, coord].filter((t) => t !== undefined).join(' · ');
+    res.label = text;
+
+    const g = off ? document.createElementNS(NS, 'g') : null;
+    if (g) {
+      svg.appendChild(g);
+      host.cur = g;
+    }
+    const abort = (reason) => {
+      if (g) g.remove();
+      return Object.assign(res, { applied: false, rect: shown(), reason });
+    };
+    try {
+      let segs = [];
+      if (off) {
+        const cut = kos
+          .filter((k) => (horizontal ? k.y0 - 3 < at && at < k.y1 + 3 : k.x0 - 3 < at && at < k.x1 + 3))
+          .map((k) => (horizontal ? [k.x0, k.x1] : [k.y0, k.y1]))
+          .sort((x, y) => x[0] - y[0]);
+        let cur = lo;
+        for (const [c0, c1] of cut) {
+          if (c1 <= cur) continue;
+          if (c0 >= hi) break;
+          if (c0 > cur) segs.push([cur, c0]);
+          cur = Math.max(cur, c1);
+        }
+        if (cur < hi) segs.push([cur, hi]);
+        segs = segs.filter((s) => s[1] - s[0] >= 3);
+        if (!segs.length) return abort('guide line is hidden by the target keep-out');
+      } else {
+        segs = [[lo, hi]];
+      }
+      const lineAttrs = (s0, s1) => (horizontal ? { x1: s0, y1: at, x2: s1, y2: at } : { x1: at, y1: s0, x2: at, y2: s1 });
+      for (const [s0, s1] of segs) el('line', { ...lineAttrs(s0, s1), stroke: '#ffffff', 'stroke-width': 4, opacity: 0.65 });
+      for (const [s0, s1] of segs) el('line', { ...lineAttrs(s0, s1), stroke: color, 'stroke-width': 2, 'stroke-dasharray': '8 5' });
+      if (!off) {
+        // a dot where each element really meets the line's axis, so a misaligned element visibly misses the guide
+        items.forEach((it, i) => {
+          const c = center(it.rect);
+          const cx = horizontal ? c.x : refs[i];
+          const cy = horizontal ? refs[i] : c.y;
+          if (cx >= 0 && cx <= W && cy >= 0 && cy <= H) el('circle', { cx, cy, r: 4, fill: color, stroke: '#ffffff', 'stroke-width': 1.5 });
+        });
+      }
+      const { w, h } = pillSize(text);
+      const l0 = segs[0][0];
+      const l1 = segs[segs.length - 1][1];
+      const candidates = horizontal
+        ? [[l0, at - h - 4], [l0, at + 4], [l1 - w, at - h - 4], [l1 - w, at + 4]]
+        : [[at + 4, l0], [at - w - 4, l0], [at + 4, l1 - h], [at - w - 4, l1 - h]];
+      const rects = candidates.map(([x, y]) => ({ x, y, width: w, height: h }));
+      const free = (r) => insideFrame(r) && (!off || !kos.some((k) => hitKo(r, k)));
+      const slot = rects.find(free);
+      if (!slot && off) return abort('insufficient margin for off-target label');
+      const at0 = slot || rects[0];
+      pill(text, at0.x, at0.y, color);
+      res.applied = true;
+      res.rect = shown();
+      return res;
+    } finally {
+      host.cur = svg;
+    }
+  };
+
+  // ---------------------------------------------------------------- `all: true` on a box or badge: one drawing per visible match
+  // The result keeps one entry per annotation: applied is true when at least one element was drawn, items[] holds the per-element results,
+  // and with `measure` the values of all elements are listed under measured[key] (document order) with the max-min under spread[key].
+  const drawAll = (a, res, color, p) => {
+    res.selector = a.selector;
+    res.all = true;
+    if (p.error) return Object.assign(res, { applied: false, reason: p.error });
+    res.matched = p.nodes.length;
+    if (p.total > p.nodes.length) res.skippedHidden = p.total - p.nodes.length;
+    const items = [];
+    p.nodes.forEach((node, i) => {
+      const n = i + 1;
+      const sub = { ...a, all: undefined, _node: node };
+      if (a.type === 'box') {
+        if (a.badge !== undefined) sub.badge = typeof a.badge === 'number' ? a.badge + i : fmtN(a.badge, n);
+        if (a.label !== undefined) sub.label = fmtN(a.label, n);
+      } else {
+        sub.text = typeof a.text === 'number' ? a.text + i : fmtN(a.text, n);
+      }
+      const sr = { index: res.index, type: a.type };
+      drawOne(sub, sr, color);
+      delete sr.index;
+      delete sr.type;
+      delete sr.selector;
+      items.push({ n, ...sr });
+    });
+    res.items = items;
+    const done = items.filter((it) => it.applied);
+    res.applied = done.length > 0;
+    if (done.length) res.rect = rr(unionRect(done.map((it) => it.rect)));
+    else res.reason = items[0].reason;
+    const measured = items.filter((it) => it.measured);
+    if (measured.length) {
+      res.measured = {};
+      res.spread = {};
+      for (const k of Object.keys(measured[0].measured)) {
+        const vals = measured.map((it) => it.measured[k]);
+        res.measured[k] = vals;
+        res.spread[k] = Math.max(...vals) - Math.min(...vals);
+      }
+    }
+    return res;
+  };
+
+  const results = [];
+  plan.forEach((p, index) => {
+    const a = p.a;
+    const res = { index, type: a.type };
+    results.push(res);
+    const color = a.color || DEFAULT;
+    try {
+      if (a.type === 'guide-y' || a.type === 'guide-x') return drawGuide(a.label === undefined ? a : { ...a, label: fmtN(a.label, 1) }, res, color, p);
+      if (p.nodes || p.error) return drawAll(a, res, color, p);
+      if (a.type === 'box' || a.type === 'badge') {
+        const one = { ...a };
+        if (a.label !== undefined) one.label = fmtN(a.label, 1);
+        if (a.badge !== undefined) one.badge = fmtN(a.badge, 1);
+        if (a.text !== undefined) one.text = fmtN(a.text, 1);
+        return drawOne(one, res, color);
+      }
+      return drawOne(a, res, color);
     } catch (e) {
       res.applied = false;
       res.reason = `annotation failed: ${e && e.message ? e.message : String(e)}`;

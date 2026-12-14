@@ -22,6 +22,10 @@ http
       res.writeHead(200, { 'content-type': 'text/html' });
       return res.end(fs.readFileSync(path.join(dir, 'framing.html')));
     }
+    if (u.pathname === '/annotate-multi') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      return res.end(fs.readFileSync(path.join(dir, 'annotate-multi.html')));
+    }
     if (u.pathname === '/align') {
       res.writeHead(200, { 'content-type': 'text/html' });
       return res.end(fs.readFileSync(path.join(dir, 'align.html')));

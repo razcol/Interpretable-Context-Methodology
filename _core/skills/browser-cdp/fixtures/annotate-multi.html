@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <title>Annotate multi (RTL)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body { font-family: sans-serif; margin: 24px; background: #f8fafc; }
+    h1 { margin: 0 0 16px; }
+    .cards { display: flex; gap: 16px; align-items: flex-start; }
+    .card { width: 220px; background: #e2e8f0; border-radius: 8px; padding: 12px; box-sizing: border-box; }
+    .card.tall { height: 260px; }
+    .card.short { height: 200px; }
+    .price { height: 36px; background: #bfdbfe; margin-top: 60px; }
+    .card.nudged .price { margin-top: 84px; }
+    .ghost-none { display: none; height: 50px; }
+    .ghost-zero { width: 0; height: 0; padding: 0; }
+    .ghost-hidden { visibility: hidden; height: 50px; }
+    #solo-wrap { width: 600px; padding: 8px; margin-top: 24px; background: #fef3c7; }
+    #solo { width: 200px; height: 40px; background: #fde68a; }
+  </style>
+</head>
+<body>
+  <h1>כרטיסים</h1>
+  <div class="cards">
+    <div class="card short" id="c1"><div class="price">₪100</div></div>
+    <div class="card short" id="c2"><div class="price">₪120</div></div>
+    <div class="card tall nudged" id="c3"><div class="price">₪140</div></div>
+    <div class="card ghost-none"></div>
+    <div class="card ghost-zero"></div>
+    <div class="card ghost-hidden"></div>
+  </div>
+  <div id="solo-wrap"><div id="solo"></div></div>
+</body>
+</html>
