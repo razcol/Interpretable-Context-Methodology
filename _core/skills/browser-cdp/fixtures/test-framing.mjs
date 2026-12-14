@@ -100,6 +100,16 @@ try {
   const iold = read(first(old).path);
   const itwin = read(a.twin.path);
   report(iold.width === itwin.width && iold.height === itwin.height && diffIn(iold, itwin, { x: 0, y: 0 }, { x: 0, y: 0, width: itwin.width, height: itwin.height }) > 0, 'tiny: the pre-W8 tight annotated shot does draw on the target (detector sanity)');
+  // Unlabeled narrow callout (pointer + shaft) and tight 30px top margin with badge (header-phone regression).
+  const tinyNoLabel = shot(['--selector', '#star', '--context-rect', rectArg(a.capture.clip), '--name', 'tinynolabel', '--annotations', JSON.stringify([{ type: 'box', selector: '#star' }])]);
+  const nl = first(tinyNoLabel);
+  const inl = read(nl.path);
+  report(tinyNoLabel.code === 0 && nl && nl.annotations[0].applied === true && nl.annotations[0].form === 'callout', 'tiny-unlabeled: applied as callout', JSON.stringify(nl && nl.annotations));
+  report(diffIn(inl, ir, a.capture.clip, outward(star)) === 0 && diffIn(inl, ir, a.capture.clip, digits) === 0 && diffIn(inl, ir, a.capture.clip, { x: a.capture.clip.x, y: a.capture.clip.y, width: nl.image.width, height: nl.image.height }) > 0, 'tiny-unlabeled: off-target pointer leaves target and digits untouched');
+  const tightClip = { x: Math.floor(star.x) - 40, y: Math.floor(star.y) - 31, width: 120, height: 84 };
+  const tinyTight = shot(['--selector', '#star', '--context-rect', rectArg(tightClip), '--name', 'tinytight', '--annotations', JSON.stringify([{ type: 'box', selector: '#star', badge: 4 }])]);
+  const tt = first(tinyTight);
+  report(tinyTight.code === 0 && tt && tt.annotations[0].applied === true && tt.annotations[0].form === 'callout', 'tiny-tight-margin: 30px top margin fits badge + pointer', JSON.stringify(tt && tt.annotations));
 
   // ---- 2. #normal-card with padding 0
   const cardA = shot(['--selector', '#normal-card', '--context', 'auto', '--twin-out', RAW, '--name', 'card', '--annotations', box('#normal-card', { badge: 2, label: 'card', padding: 0 })]);

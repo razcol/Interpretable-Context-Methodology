@@ -689,12 +689,12 @@ function drawOverlay(annotations, frameKind, overlayId, target, framing) {
   // ---------------------------------------------------------------- off-target mode (context framing)
   // Hard invariant: no drawn pixel inside the target rect rounded outward by 1 px (the keep-out). Strokes keep a 4 px centerline gap,
   // so the inner stroke edge is at least 3 px outside it. Tiny targets (< 28 px) and targets with a glyph or element within 6 px get
-  // margin ticks plus an outward label (form "callout"); labels sit outside the box in the first of top, bottom, left, right that fits.
+  // an inward-pointing pointer (narrow < 16 px) or inward-pointing bracket (wider) plus an outward label (form "callout"); labels sit
+  // outside the box in the first of top, bottom, left, right that fits.
   const off = frameKind === 'clip';
   const SAFE_GAP = 4;
   const GAP = 4;
   const TICK = 4;
-  const LEADER = 5;
   const kos = [];
   const shiftRect = (r) => (shift ? { x: r.x + shift.x, y: r.y + shift.y, width: r.width, height: r.height } : { x: r.x, y: r.y, width: r.width, height: r.height });
   const shiftPt = (p) => (shift ? { x: p.x + shift.x, y: p.y + shift.y } : { x: p.x, y: p.y });
@@ -869,32 +869,70 @@ function drawOverlay(annotations, frameKind, overlayId, target, framing) {
         }
       }
       if (!form) {
+        const TIP_GAP = 2;
+        const PTR_H = 6;
+        const PTR_HALF_W = 4.5;
+        const SHAFT = 6;
+        const BRACKET_LEADER = 3;
         for (const side of ['top', 'bottom', 'left', 'right']) {
           const horizontal = side === 'top' || side === 'bottom';
           const dir = side === 'top' || side === 'left' ? -1 : 1;
           const lo = (horizontal ? rect.x : rect.y) + ((horizontal ? rect.width : rect.height) >= 6 ? 1 : 0);
           const hi = (horizontal ? rect.x + rect.width : rect.y + rect.height) - ((horizontal ? rect.width : rect.height) >= 6 ? 1 : 0);
           const mid = (lo + hi) / 2;
-          const edge = horizontal ? (dir < 0 ? ko.y0 : ko.y1) + dir * SAFE_GAP : (dir < 0 ? ko.x0 : ko.x1) + dir * SAFE_GAP;
-          const pts = horizontal ? [[lo, edge + dir * TICK], [lo, edge], [hi, edge], [hi, edge + dir * TICK]] : [[edge + dir * TICK, lo], [edge, lo], [edge, hi], [edge + dir * TICK, hi]];
-          const bracket = horizontal
-            ? { x: lo - 1, y: Math.min(edge, edge + dir * TICK) - 1, width: hi - lo + 2, height: TICK + 2 }
-            : { x: Math.min(edge, edge + dir * TICK) - 1, y: lo - 1, width: TICK + 2, height: hi - lo + 2 };
-          const stem = horizontal
-            ? { x: mid - 1, y: dir < 0 ? edge - LEADER : edge, width: 2, height: LEADER }
-            : { x: dir < 0 ? edge - LEADER : edge, y: mid - 1, width: LEADER, height: 2 };
-          let gr = null;
-          if (group) {
-            gr = horizontal
-              ? { x: clamp(mid - group.w / 2, MARGIN, W - group.w - MARGIN), y: dir < 0 ? edge - LEADER - group.h : edge + LEADER, width: group.w, height: group.h }
-              : { x: dir < 0 ? edge - LEADER - group.w : edge + LEADER, y: clamp(mid - group.h / 2, MARGIN, H - group.h - MARGIN), width: group.w, height: group.h };
-          }
-          const shapes = gr ? [bracket, stem, gr] : [bracket];
-          if (!shapes.slice(0, 2).every(inFrame0) || (gr && !insideFrame(gr)) || shapes.some((r) => blockedBy(r, 1))) continue;
-          el('path', { d: `M${pts.map((q) => q.join(' ')).join(' L')}`, fill: 'none', stroke: color, 'stroke-width': 2, 'stroke-linejoin': 'miter' });
-          if (gr) {
-            if (hi - lo >= 16) el('line', horizontal ? { x1: mid, y1: edge, x2: mid, y2: edge + dir * LEADER, stroke: color, 'stroke-width': 2 } : { x1: edge, y1: mid, x2: edge + dir * LEADER, y2: mid, stroke: color, 'stroke-width': 2 }); // a short bracket needs no stem
-            drawGroup(group, gr.x, gr.y, color);
+          const narrow = hi - lo < 16;
+          if (narrow) {
+            const tip = horizontal ? (dir < 0 ? ko.y0 : ko.y1) + dir * TIP_GAP : (dir < 0 ? ko.x0 : ko.x1) + dir * TIP_GAP;
+            const base = tip + dir * PTR_H;
+            const ptrBox = horizontal
+              ? { x: mid - PTR_HALF_W, y: Math.min(tip, base), width: PTR_HALF_W * 2, height: PTR_H }
+              : { x: Math.min(tip, base), y: mid - PTR_HALF_W, width: PTR_H, height: PTR_HALF_W * 2 };
+            const shaftBox = !group
+              ? (horizontal
+                ? { x: mid - 1.5, y: Math.min(base, base + dir * SHAFT), width: 3, height: SHAFT }
+                : { x: Math.min(base, base + dir * SHAFT), y: mid - 1.5, width: SHAFT, height: 3 })
+              : null;
+            let gr = null;
+            if (group) {
+              gr = horizontal
+                ? { x: clamp(mid - group.w / 2, MARGIN, W - group.w - MARGIN), y: dir < 0 ? base - group.h : base, width: group.w, height: group.h }
+                : { x: dir < 0 ? base - group.w : base, y: clamp(mid - group.h / 2, MARGIN, H - group.h - MARGIN), width: group.w, height: group.h };
+            }
+            const shapes = gr ? [ptrBox, gr] : [ptrBox, shaftBox];
+            if (!inFrame0(ptrBox) || (shaftBox && !inFrame0(shaftBox)) || (gr && !insideFrame(gr)) || shapes.some((r) => blockedBy(r, 1))) continue;
+            const tri = horizontal
+              ? `${mid},${tip} ${mid - PTR_HALF_W},${base} ${mid + PTR_HALF_W},${base}`
+              : `${tip},${mid} ${base},${mid - PTR_HALF_W} ${base},${mid + PTR_HALF_W}`;
+            if (shaftBox) {
+              el('line', horizontal
+                ? { x1: mid, y1: base, x2: mid, y2: base + dir * SHAFT, stroke: color, 'stroke-width': 2.5, 'stroke-linecap': 'round' }
+                : { x1: base, y1: mid, x2: base + dir * SHAFT, y2: mid, stroke: color, 'stroke-width': 2.5, 'stroke-linecap': 'round' });
+            }
+            el('polygon', { points: tri, fill: color });
+            if (gr) drawGroup(group, gr.x, gr.y, color);
+          } else {
+            const inner = horizontal ? (dir < 0 ? ko.y0 : ko.y1) + dir * TIP_GAP : (dir < 0 ? ko.x0 : ko.x1) + dir * TIP_GAP;
+            const outer = inner + dir * TICK;
+            const pts = horizontal ? [[lo, inner], [lo, outer], [hi, outer], [hi, inner]] : [[inner, lo], [outer, lo], [outer, hi], [inner, hi]];
+            const bracket = horizontal
+              ? { x: lo - 1, y: Math.min(inner, outer) - 1, width: hi - lo + 2, height: TICK + 2 }
+              : { x: Math.min(inner, outer) - 1, y: lo - 1, width: TICK + 2, height: hi - lo + 2 };
+            const stem = horizontal
+              ? { x: mid - 1, y: dir < 0 ? outer - BRACKET_LEADER : outer, width: 2, height: BRACKET_LEADER }
+              : { x: dir < 0 ? outer - BRACKET_LEADER : outer, y: mid - 1, width: BRACKET_LEADER, height: 2 };
+            let gr = null;
+            if (group) {
+              gr = horizontal
+                ? { x: clamp(mid - group.w / 2, MARGIN, W - group.w - MARGIN), y: dir < 0 ? outer - BRACKET_LEADER - group.h : outer + BRACKET_LEADER, width: group.w, height: group.h }
+                : { x: dir < 0 ? outer - BRACKET_LEADER - group.w : outer + BRACKET_LEADER, y: clamp(mid - group.h / 2, MARGIN, H - group.h - MARGIN), width: group.w, height: group.h };
+            }
+            const shapes = gr ? [bracket, stem, gr] : [bracket];
+            if (!shapes.slice(0, 2).every(inFrame0) || (gr && !insideFrame(gr)) || shapes.some((r) => blockedBy(r, 1))) continue;
+            el('path', { d: `M${pts.map((q) => q.join(' ')).join(' L')}`, fill: 'none', stroke: color, 'stroke-width': 2, 'stroke-linejoin': 'miter' });
+            if (gr) {
+              el('line', horizontal ? { x1: mid, y1: outer, x2: mid, y2: outer + dir * BRACKET_LEADER, stroke: color, 'stroke-width': 2 } : { x1: outer, y1: mid, x2: outer + dir * BRACKET_LEADER, y2: mid, stroke: color, 'stroke-width': 2 });
+              drawGroup(group, gr.x, gr.y, color);
+            }
           }
           form = 'callout';
           break;
