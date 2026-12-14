@@ -417,6 +417,9 @@ def _scan(report_path):
         def cell(col):
             return _clean(cells[col]) if col is not None and col < len(cells) else ""
 
+        def cell_raw(col):
+            return re.sub(r"\s+", " ", cells[col].replace("**", "")).strip() if col is not None and col < len(cells) else ""
+
         status = normalize_status(m.group(1))
         if plain and status in MOCK_KEYS:
             status = status.split()[0]  # a supplementary pass keeps its PASS (mock) rows as plain PASS/FAIL
@@ -424,7 +427,8 @@ def _scan(report_path):
                         "num": int(num.group()) if num else None,
                         "label": cell(label_col),
                         "check": cell(check_col) if check_col != label_col else "",
-                        "evidence": cell(ev_col), "kind": cell(kind_col)})
+                        "evidence": cell(ev_col), "evidence_raw": cell_raw(ev_col),
+                        "kind": cell(kind_col)})
     return primary, passes
 
 
@@ -544,13 +548,27 @@ class Images:
         return f'<img class="zoom" id="{iid}" src="{data_uri(path)}" alt="{alt}">'
 
 
-def figure(path, label, run_dir, images=None, cls=""):
+def figure(path, label, run_dir, images=None, cls="", ref_ctx=None, meta=None):
     """One image with its label, its pixel size and its run-relative path, each once."""
     esc = html.escape
+    sz = image_size(path)
+    rel_path = rel(path, run_dir)
     img = images.tag(path, f"{label}: {Path(path).name}") if images else (
         f'<img class="zoom" src="{data_uri(path)}" alt="{esc(label)}: {esc(Path(path).name)}">')
-    return (f'<figure{cls}><figcaption class="tag">{esc(label)} <span>{esc(size_text(image_size(path)))}</span></figcaption>'
-            f'{img}<figcaption class="name">{esc(rel(path, run_dir))}</figcaption></figure>')
+    attrs = ""
+    if ref_ctx is not None:
+        if meta and meta.get("ticket"):
+            tid = ref_ctx.register_ticket(path, rel_path, sz)
+            attrs = f' data-ticket-id="{tid}"'
+        else:
+            sid = ref_ctx.register_shot(path, rel_path, sz, meta or {})
+            attrs = f' data-shot-id="{sid}"'
+    size_attrs = f' data-w="{sz[0]}" data-h="{sz[1]}"' if sz else ""
+    return (f'<figure{cls}>'
+            f'<figcaption class="tag" title="Click to inspect">{esc(label)} <span>{esc(size_text(sz))}</span></figcaption>'
+            f'<div class="shot-wrap"{attrs}{size_attrs} data-path="{esc(rel_path, quote=True)}">{img}'
+            f'<span class="zoom-cue" aria-hidden="true">Inspect ⤢</span></div>'
+            f'<figcaption class="name" title="Click to copy path">{esc(rel_path)}</figcaption></figure>')
 
 
 def build_cards(before, after, run_dir):
@@ -628,10 +646,89 @@ def badge(status):
     return f'<span class="badge {cls}" title="{html.escape(status)}">{html.escape(BADGE_TEXT.get(status, status))}</span>'
 
 
+# ---------------------------------------------------------------------------- cross-reference index
+
+ROW_REF_RE = re.compile(r"\b(rows?)\s+(\d+)(?:\s*([–—-])\s*(\d+))?", re.I)
+
+
+class RefIndex:
+    """Indexes every shot, ticket image, and row on the page so text references become clickable."""
+
+    def __init__(self, row_id_by_num=None):
+        self.row_id_by_num = dict(row_id_by_num or {})
+        self.shot_by_rel = {}
+        self.shot_lookup = {}
+        self.ticket_by_rel = {}
+        self.ticket_lookup = {}
+        self.tickets = []
+        self.row_refs_out = {}
+        self.row_refs_in = {}
+        self.row_ticket_refs = {}
+
+    def _add_shot_keys(self, rel_path, sid):
+        norm = rel_path.replace("\\", "/")
+        low = norm.lower()
+        self.shot_lookup.setdefault(low, sid)
+        for prefix in ("05-verify/", "03b-baseline/"):
+            if low.startswith(prefix):
+                self.shot_lookup.setdefault(low[len(prefix):], sid)
+        base = Path(norm).name.lower()
+        # Keep basename lookup only if unambiguous; fuller paths always win.
+        if base not in self.shot_lookup:
+            self.shot_lookup[base] = sid
+
+    def register_shot(self, path, rel_path, sz=None, meta=None):
+        norm = rel_path.replace("\\", "/")
+        if norm in self.shot_by_rel:
+            return self.shot_by_rel[norm]
+        sid = f"shot-{len(self.shot_by_rel) + 1}"
+        self.shot_by_rel[norm] = sid
+        self._add_shot_keys(norm, sid)
+        return sid
+
+    def register_ticket(self, path, rel_path, sz=None):
+        norm = rel_path.replace("\\", "/")
+        if norm in self.ticket_by_rel:
+            return self.ticket_by_rel[norm]
+        tid = f"ticket-{len(self.ticket_by_rel) + 1}"
+        self.ticket_by_rel[norm] = tid
+        name = Path(norm).name
+        self.ticket_lookup.setdefault(norm.lower(), (tid, name))
+        self.ticket_lookup.setdefault(name.lower(), (tid, name))
+        self.tickets.append({"id": tid, "rel": norm, "name": name, "size": size_text(sz)})
+        return tid
+
+    def resolve_shot(self, token):
+        t = token.strip().replace("\\", "/").lstrip("./").lower()
+        return self.shot_lookup.get(t)
+
+    def resolve_ticket(self, token):
+        t = token.strip().replace("\\", "/").lstrip("./").lower()
+        hit = self.ticket_lookup.get(t)
+        return hit[0] if hit else None
+
+    def record_row_ref(self, src_num, dst_num):
+        if src_num is None or dst_num is None or src_num == dst_num:
+            return
+        self.row_refs_out.setdefault(src_num, set()).add(dst_num)
+        self.row_refs_in.setdefault(dst_num, set()).add(src_num)
+
+    def record_ticket_ref(self, src_num, tid):
+        if src_num is None or not tid:
+            return
+        self.row_ticket_refs.setdefault(src_num, set()).add(tid)
+
+    def ticket_name(self, tid):
+        for t in self.tickets:
+            if t["id"] == tid:
+                return t["name"]
+        return tid
+
+
 # ---------------------------------------------------------------------------- row cards
 
-def pair_block(stem, b, a, run_dir, images, mismatch, mock=False):
-    """One Before vs. After comparison with the Side-by-side and Flip controls."""
+def pair_block(stem, b, a, run_dir, images, mismatch, mock=False, ref_ctx=None, row_id=None, vp=None):
+    """One Before vs. After comparison with Side-by-side, Curtain, Flip and Inspect controls."""
     esc = html.escape
     key = stem_key(stem)
     name = row_name(stem)
@@ -639,27 +736,39 @@ def pair_block(stem, b, a, run_dir, images, mismatch, mock=False):
     if b and a:
         bsize, asize = image_size(b), image_size(a)
         if bsize and asize and bsize != asize:
-            warn = (f'<p class="warn">Framing differs: before {esc(size_text(bsize))}, '
-                    f'after {esc(size_text(asize))} ({esc(name)}).</p>')
+            warn = (f'<button type="button" class="warn warn-btn" data-preview="1" '
+                    f'title="Open framing mismatch in inspector">Framing differs: before {esc(size_text(bsize))}, '
+                    f'after {esc(size_text(asize))} ({esc(name)}).</button>')
             mismatch.append(("mock/" if mock else "") + stem)
-    before = figure(b, "Before", run_dir, images, ' class="fb"') if b else (
+    meta_b = {"row_id": row_id, "vp": vp, "src": "mock" if mock else "live", "side": "before"}
+    meta_a = {"row_id": row_id, "vp": vp, "src": "mock" if mock else "live", "side": "after"}
+    before = figure(b, "Before", run_dir, images, ' class="fb"', ref_ctx=ref_ctx, meta=meta_b) if b else (
         '<figure class="fb missing"><figcaption class="tag">Before</figcaption>'
         '<p class="empty">No Before shot for this width.</p></figure>')
-    after = figure(a, "After", run_dir, images, ' class="fa on"') if a else (
+    after = figure(a, "After", run_dir, images, ' class="fa on"', ref_ctx=ref_ctx, meta=meta_a) if a else (
         '<figure class="fa missing"><figcaption class="tag">After</figcaption>'
         '<p class="empty">No After shot for this width.</p></figure>')
     if not a:
         before = before.replace('class="fb', 'class="fb on', 1)
         after = after.replace('class="fa on', 'class="fa', 1)
     variant = f'<span class="vname">{esc(name)}</span>' if key[1] or key[0] == 10 ** 9 else ""
+    curtain_btn = ('<button type="button" class="mode" data-mode="curtain" '
+                   'title="Drag split curtain across Before and After">Curtain</button>') if (b and a) else ""
+    preview = ('<button type="button" class="mode preview-btn" data-preview="1" '
+               'title="Open visual diff inspector (Side-by-side, Curtain, Onion, Pixel diff)">Inspect ⤢</button>') if (b or a) else ""
     ctrl = ('<span class="ctrl"><button type="button" class="mode on" data-mode="side">Side by side</button>'
-            '<button type="button" class="mode" data-mode="flip" title="Blink-compare Before and After at the same position">'
-            'Flip Before↔After</button><span class="now"></span></span>')
+            + curtain_btn
+            + '<button type="button" class="mode" data-mode="flip" title="Blink-compare Before and After at the same position">'
+            'Flip Before↔After</button>' + preview + '<span class="now"></span></span>')
+    curtain_ui = ('<div class="curtain-ui" aria-hidden="true">'
+                  '<div class="curtain-line"><span>⇔</span></div>'
+                  '<input type="range" class="curtain-range" min="0" max="100" value="50" aria-label="Before and After split position">'
+                  '</div>') if (b and a) else ""
     return (f'<div class="cmp" data-mode="side"><div class="cmphead">{variant}{ctrl}</div>{warn}'
-            f'<div class="pair">{before}{after}</div></div>')
+            f'<div class="pair">{before}{after}{curtain_ui}</div></div>')
 
 
-def source_block(entries, rid, src, run_dir, images, mismatch, on, mock):
+def source_block(entries, rid, src, run_dir, images, mismatch, on, mock, ref_ctx=None):
     """One data source (mock or live) of a row: viewport tabs, one panel per width, All widths."""
     widths = {}
     for stem, b, a in entries:
@@ -670,7 +779,7 @@ def source_block(entries, rid, src, run_dir, images, mismatch, on, mock):
     for i, wk in enumerate(order):
         w = f"{wk[0]}x{wk[1]}"
         tabs.append(f'<button type="button" class="tab{" on" if i == 0 else ""}" data-w="{w}">{html.escape(w)}</button>')
-        body = "".join(pair_block(stem, b, a, run_dir, images, mismatch, mock)
+        body = "".join(pair_block(stem, b, a, run_dir, images, mismatch, mock, ref_ctx=ref_ctx, row_id=rid, vp=w)
                        for _, stem, b, a in sorted(widths[wk], key=lambda t: (t[0], t[1])))
         panels.append(f'<div class="vp{" on" if i == 0 else ""}" data-w="{w}" id="{rid}-{src}-{w}">'
                       f'<h4 class="vph">{html.escape(w)}</h4>{body}</div>')
@@ -683,22 +792,232 @@ def source_block(entries, rid, src, run_dir, images, mismatch, on, mock):
             f'<div class="tabs wtabs">{"".join(tabs)}</div>{"".join(panels)}</div>')
 
 
-def row_notes(m):
+EV_ABBREV_RE = re.compile(r"(?:\b(?:vs|e\.g|i\.e|etc|no|fig|approx|mr|dr|st)|\b[a-z])$", re.I)
+EV_TAG_RULES = (
+    ("Caveat", "caveat", re.compile(
+        r"\b(?:mock cannot prove|not measured|not checkable|missing (?:live )?cms|cannot discriminate|"
+        r"however,|no baseline|skipped|override not reverted)\b", re.I)),
+    ("Baseline", "baseline", re.compile(
+        r"\b(?:vs\.?\s+baseline|differs from baseline|matches baselines?|from baseline|baseline)\b", re.I)),
+    ("Ticket", "ticket", re.compile(
+        r"\b(?:vs\.?\s+ticket|ticket image|image-20\d{6})\b", re.I)),
+    ("Mock", "mock", re.compile(
+        r"\b(?:mock pass|mock before|mock after|mock override|mocked data|override)\b", re.I)),
+    ("Shots", "shots", re.compile(
+        r"(?:shots/|raw/|annotations?\s+applied|\bopened\s+)", re.I)),
+    ("Measured", "measure", re.compile(
+        r"\b(?:measure\.js|overflowpx|scrollwidth|computed style|boxes relative|dom confirms|"
+        r"no clipping|offsettext|sizes:)\b", re.I)),
+)
+
+
+def _split_evidence_points(text):
+    """Split a dense evidence paragraph into scannable points on top-level sentence and semicolon boundaries."""
+    points = []
+    buf = []
+    depth = 0
+    in_tick = False
+    in_quote = False
+    n = len(text)
+    i = 0
+    while i < n:
+        ch = text[i]
+        if ch == "`":
+            in_tick = not in_tick
+            buf.append(ch)
+            i += 1
+            continue
+        if not in_tick:
+            if ch == '"':
+                in_quote = not in_quote
+            elif not in_quote:
+                if ch in "([":
+                    depth += 1
+                elif ch in ")]" and depth > 0:
+                    depth -= 1
+                elif depth == 0 and ch == ";" and i + 1 < n and text[i + 1].isspace():
+                    seg = "".join(buf).strip()
+                    if seg:
+                        points.append(seg)
+                    buf = []
+                    i += 1
+                    while i < n and text[i].isspace():
+                        i += 1
+                    continue
+                elif depth == 0 and ch == "." and i + 1 < n and text[i + 1].isspace():
+                    j = i + 1
+                    while j < n and text[j].isspace():
+                        j += 1
+                    nxt = text[j:j + 4]
+                    before = "".join(buf)
+                    starts_new = bool(nxt) and (nxt[0].isupper() or nxt[0] == "`" or nxt.lower().startswith("vs "))
+                    if starts_new and not EV_ABBREV_RE.search(before):
+                        buf.append(ch)
+                        seg = "".join(buf).strip()
+                        if seg:
+                            points.append(seg)
+                        buf = []
+                        i = j
+                        continue
+        buf.append(ch)
+        i += 1
+    tail = "".join(buf).strip()
+    if tail:
+        points.append(tail)
+    merged = []
+    for p in points:
+        if merged and len(p) < 12:
+            merged[-1] = merged[-1].rstrip(";") + " " + p
+        else:
+            merged.append(p)
+    return merged
+
+
+def _classify_evidence_point(text):
+    plain = text.replace("`", "")
+    for label, kind, rx in EV_TAG_RULES:
+        if rx.search(plain):
+            return label, kind
+    return None, None
+
+
+def _linkify_plain(text, ref_ctx=None, cur_num=None):
+    """HTML-escape plain text while turning row references and known ticket filenames into clickable links."""
+    esc = html.escape
+    if ref_ctx is None:
+        return esc(text)
+
+    def repl_row(m):
+        word, n1_s, dash, n2_s = m.group(1), m.group(2), m.group(3), m.group(4)
+        n1 = int(n1_s)
+        rid1 = ref_ctx.row_id_by_num.get(n1)
+        if dash and n2_s:
+            n2 = int(n2_s)
+            rid2 = ref_ctx.row_id_by_num.get(n2)
+            parts = [esc(word), " "]
+            if rid1:
+                ref_ctx.record_row_ref(cur_num, n1)
+                parts.append(f'<a class="xref xref-row" href="#{rid1}" data-jump-row="{rid1}">{n1}</a>')
+            else:
+                parts.append(n1_s)
+            parts.append(esc(dash))
+            if rid2:
+                ref_ctx.record_row_ref(cur_num, n2)
+                parts.append(f'<a class="xref xref-row" href="#{rid2}" data-jump-row="{rid2}">{n2}</a>')
+            else:
+                parts.append(n2_s)
+            return "".join(parts)
+        if rid1:
+            ref_ctx.record_row_ref(cur_num, n1)
+            return f'<a class="xref xref-row" href="#{rid1}" data-jump-row="{rid1}">{esc(word)} {n1}</a>'
+        return esc(m.group(0))
+
+    # Build a combined regex for row refs + exact ticket filenames when present.
+    t_names = sorted({t["name"] for t in ref_ctx.tickets if len(t["name"]) >= 4}, key=len, reverse=True)
+    if not t_names:
+        out, pos = [], 0
+        for m in ROW_REF_RE.finditer(text):
+            if m.start() > pos:
+                out.append(esc(text[pos:m.start()]))
+            out.append(repl_row(m))
+            pos = m.end()
+        if pos < len(text):
+            out.append(esc(text[pos:]))
+        return "".join(out)
+
+    t_pat = "|".join(re.escape(n) for n in t_names)
+    combo = re.compile(rf"(?P<row>{ROW_REF_RE.pattern})|(?P<ticket>(?<![\w/.-])(?:{t_pat})(?![\w.-]))", re.I)
+    out, pos = [], 0
+    for m in combo.finditer(text):
+        if m.start() > pos:
+            out.append(esc(text[pos:m.start()]))
+        if m.group("ticket"):
+            tok = m.group("ticket")
+            tid = ref_ctx.resolve_ticket(tok)
+            if tid:
+                ref_ctx.record_ticket_ref(cur_num, tid)
+                out.append(f'<button type="button" class="xref xref-ticket" data-open-ticket="{tid}" '
+                           f'title="Inspect ticket image {esc(tok, quote=True)}">{esc(tok)}</button>')
+            else:
+                out.append(esc(tok))
+        else:
+            rm = ROW_REF_RE.fullmatch(m.group("row"))
+            out.append(repl_row(rm) if rm else esc(m.group(0)))
+        pos = m.end()
+    if pos < len(text):
+        out.append(esc(text[pos:]))
+    return "".join(out)
+
+
+def _format_ev_inline(text, ref_ctx=None, cur_num=None):
+    """HTML-escape text while rendering backtick spans as crisp code chips and cross-refs as clickable links."""
+    esc = html.escape
+    out = []
+    pos = 0
+    for m in re.finditer(r"`([^`]+)`", text):
+        if m.start() > pos:
+            out.append(_linkify_plain(text[pos:m.start()], ref_ctx, cur_num))
+        tok = m.group(1)
+        code_el = f'<code class="ev-code">{esc(tok)}</code>'
+        if ref_ctx is not None:
+            sid = ref_ctx.resolve_shot(tok)
+            tid = None if sid else ref_ctx.resolve_ticket(tok)
+            if sid:
+                out.append(f'<button type="button" class="xref xref-shot" data-open-shot="{sid}" '
+                           f'title="Open screenshot in inspector">{code_el}</button>')
+            elif tid:
+                ref_ctx.record_ticket_ref(cur_num, tid)
+                out.append(f'<button type="button" class="xref xref-ticket" data-open-ticket="{tid}" '
+                           f'title="Inspect ticket image">{code_el}</button>')
+            else:
+                out.append(code_el)
+        else:
+            out.append(code_el)
+        pos = m.end()
+    if pos < len(text):
+        out.append(_linkify_plain(text[pos:], ref_ctx, cur_num))
+    return "".join(out)
+
+
+def format_evidence(raw_text, ref_ctx=None, cur_num=None):
+    """Return (html, point_count) for an evidence cell: structured scannable list when multi-part, inline when brief."""
+    text = (raw_text or "").strip()
+    if not text:
+        return "", 0
+    points = _split_evidence_points(text)
+    if len(points) <= 1:
+        return _format_ev_inline(text, ref_ctx, cur_num), 1
+    items = []
+    for pt in points:
+        tag_label, tag_kind = _classify_evidence_point(pt)
+        tag = f'<span class="ev-tag ev-tag-{tag_kind}">{html.escape(tag_label)}</span> ' if tag_label else ""
+        items.append(f'<li>{tag}<span class="ev-text">{_format_ev_inline(pt, ref_ctx, cur_num)}</span></li>')
+    return f'<ul class="ev-list">{"".join(items)}</ul>', len(points)
+
+
+def row_notes(m, ref_ctx=None):
     esc = html.escape
     row, mock = m["primary"], m["mock"]
+    cur_num = m["num"]
     parts = []
+    n_points = 0
     if row and row["check"]:
         parts.append(f'<dt>Check</dt><dd>{esc(row["check"])}</dd>')
     if row and row["evidence"]:
-        parts.append(f'<dt>Evidence</dt><dd>{esc(row["evidence"])}</dd>')
+        ev_html, ev_n = format_evidence(row.get("evidence_raw") or row["evidence"], ref_ctx, cur_num)
+        n_points += ev_n
+        parts.append(f'<dt>Evidence</dt><dd>{ev_html}</dd>')
     if row and not row["evidence"] and not row["check"] and row["text"]:
-        parts.append(f'<dt>Report row</dt><dd>{esc(row["text"])}</dd>')
+        parts.append(f'<dt>Report row</dt><dd>{_linkify_plain(row["text"], ref_ctx, cur_num)}</dd>')
     if mock:
-        why = mock["evidence"] or mock["text"]
-        parts.append(f'<dt>Mock pass</dt><dd>{badge(mock["status"])} {esc(why)}</dd>')
+        why_raw = mock.get("evidence_raw") or mock["evidence"] or mock["text"]
+        why_html, mock_n = format_evidence(why_raw, ref_ctx, cur_num)
+        n_points += mock_n
+        parts.append(f'<dt>Mock pass</dt><dd>{badge(mock["status"])} {why_html}</dd>')
     if not parts:
-        return ""
-    return f'<details class="notes" open><summary>Verification notes</summary><dl>{"".join(parts)}</dl></details>'
+        return "", 0
+    meta = f' <span class="notes-meta">{n_points} {"point" if n_points == 1 else "points"}</span>' if n_points else ""
+    return f'<details class="notes"><summary>Verification notes{meta}</summary><dl>{"".join(parts)}</dl></details>', n_points
 
 
 def row_hint(m, has_live, has_mock):
@@ -713,12 +1032,40 @@ def row_hint(m, has_live, has_mock):
     return ""
 
 
-def row_card(m, live, mock, run_dir, images, mismatch, legacy=False):
+def row_xrefs_bar(num, ref_ctx):
+    """Compact clickable cross-reference strip showing related rows and ticket images."""
+    if ref_ctx is None or num is None:
+        return ""
+    esc = html.escape
+    chips = []
+    out_rows = sorted(ref_ctx.row_refs_out.get(num, ()))
+    in_rows = sorted(ref_ctx.row_refs_in.get(num, set()) - set(out_rows))
+    t_refs = sorted(ref_ctx.row_ticket_refs.get(num, ()))
+    for n in out_rows:
+        rid = ref_ctx.row_id_by_num.get(n)
+        if rid:
+            chips.append(f'<a class="xref-chip" href="#{rid}" data-jump-row="{rid}" title="Referenced in this row">→ Row {n}</a>')
+    for n in in_rows:
+        rid = ref_ctx.row_id_by_num.get(n)
+        if rid:
+            chips.append(f'<a class="xref-chip xref-in" href="#{rid}" data-jump-row="{rid}" title="References this row">← Row {n}</a>')
+    for tid in t_refs:
+        tname = ref_ctx.ticket_name(tid)
+        chips.append(f'<button type="button" class="xref-chip xref-t" data-open-ticket="{tid}" '
+                     f'title="Inspect referenced ticket image">📎 {esc(tname)}</button>')
+    if not chips:
+        return ""
+    return f'<div class="xrefs-bar"><span class="xrefs-lbl">References</span>{"".join(chips)}</div>'
+
+
+def row_card(m, live, mock, run_dir, images, mismatch, legacy=False, ref_ctx=None):
     """One card for a checklist row: heading, full task, Before vs. After (mock first, live second), notes."""
     esc = html.escape
     row = m["primary"]
     status = row["status"] if row else None
-    top = badge(status) if (row or not m["mock"]) else badge(m["mock"]["status"])
+    eff_status = status if (row or not m["mock"]) else m["mock"]["status"]
+    st_cls = "NIC" if eff_status is None else STATUS_CLASS.get(eff_status, "NV")
+    top = badge(eff_status)
     mock_chip = ""
     if m["mock"] and row:
         mock_chip = f' <span class="chip">mock pass: {badge(m["mock"]["status"])}</span>'
@@ -731,7 +1078,7 @@ def row_card(m, live, mock, run_dir, images, mismatch, legacy=False):
     if live:
         sources.append(("live", live))
     for i, (src, entries) in enumerate(sources):
-        blocks.append(source_block(entries, m["id"], src, run_dir, images, mismatch, i == 0, src == "mock"))
+        blocks.append(source_block(entries, m["id"], src, run_dir, images, mismatch, i == 0, src == "mock", ref_ctx=ref_ctx))
     if len(sources) > 1:
         stabs = "".join(
             f'<button type="button" class="tab stab{" on" if i == 0 else ""}" data-s="{src}">'
@@ -741,9 +1088,17 @@ def row_card(m, live, mock, run_dir, images, mismatch, legacy=False):
         shots = f'<div class="srcs">{blocks[0]}</div>'
     else:
         shots = "" if legacy else '<p class="meta noshots">No screenshots for this row.</p>'
-    return (f'<section class="card row" id="{m["id"]}" data-cats="{m["cats"]}">'
-            f'<h3><span class="rn">Row {esc(str(m["num"])) if m["num"] is not None else "?"}</span> {top}{kind}{mock_chip}</h3>'
-            f'<p class="task">{esc(task)}</p>{row_hint(m, bool(live), bool(mock))}{shots}{row_notes(m)}</section>')
+    notes_html, _ = row_notes(m, ref_ctx=ref_ctx)
+    row_lbl = f'Row {esc(str(m["num"])) if m["num"] is not None else "?"}'
+    triage = (f'<div class="card-actions">'
+              f'<button type="button" class="act-btn triage-btn" data-triage="ok" data-row="{m["id"]}" title="Mark row reviewed &amp; approved">✓ Approve</button>'
+              f'<button type="button" class="act-btn triage-btn" data-triage="flag" data-row="{m["id"]}" title="Flag row for follow-up">⚑ Flag</button>'
+              f'</div>')
+    return (f'<section class="card row" id="{m["id"]}" data-cats="{m["cats"]}" data-status="{st_cls}">'
+            f'<div class="rowhead"><h3><a class="rn" href="#{m["id"]}" data-copy-link="#{m["id"]}" title="Copy link to {row_lbl}">{row_lbl}</a> '
+            f'{top}{kind}{mock_chip}</h3>{triage}</div>'
+            f'<p class="task">{_linkify_plain(task, ref_ctx, m["num"])}</p>'
+            f'{row_hint(m, bool(live), bool(mock))}{shots}{{XREFS_PLACEHOLDER_{m["id"]}}}{notes_html}</section>')
 
 
 def row_models(rows, summary, live_nums, mock_nums):
@@ -791,7 +1146,7 @@ def model_cats(m, has_mock_shots):
 def nav_item(m):
     esc = html.escape
     status = m["primary"]["status"] if m["primary"] else (m["mock"]["status"] if m["mock"] else None)
-    return (f'<li><a class="navitem" href="#{m["id"]}" data-cats="{m["cats"]}">'
+    return (f'<li><a class="navitem" href="#{m["id"]}" data-cats="{m["cats"]}" title="{esc(m["label"])}">'
             f'<span class="nn">{esc(str(m["num"])) if m["num"] is not None else "?"}</span>'
             f'<span class="nt">{esc(m["label"])}</span>{badge(status)}</a></li>')
 
@@ -806,90 +1161,336 @@ def group_rows(pairs):
     return out
 
 
-def build_unmatched_mock(pairs, run_dir, images, mismatch):
+def build_unmatched_mock(pairs, run_dir, images, mismatch, ref_ctx=None):
     """One card for mock pairs whose row number is in no checklist row, at full readable width."""
     if not pairs:
         return ""
     blocks = "".join(f'<div class="um"><h4>{html.escape(row_name(stem))}</h4>'
-                     f'{pair_block(stem, b, a, run_dir, images, mismatch, True)}</div>' for stem, b, a in pairs)
+                     f'{pair_block(stem, b, a, run_dir, images, mismatch, True, ref_ctx=ref_ctx)}</div>'
+                     for stem, b, a in pairs)
     n = sum(bool(b) + bool(a) for _, b, a in pairs)
     return (f'<section class="card" id="unmatched-mock"><h3>Unmatched mock screenshots ({n})</h3>'
             f'<p class="srcnote mockn"><span class="badge MOCKED">Mocked data (real app code)</span> '
             f'These images match no checklist row number.</p>{blocks}</section>')
 
 
-def build_ticket_cards(before, run_dir):
+def build_ticket_cards(before, run_dir, ref_ctx=None):
     return [f'<section class="card"><h3>Ticket #{i}</h3><div class="pair">'
-            f'{figure(p, "Ticket", run_dir)}</div></section>' for i, p in enumerate(before, 1)]
+            f'{figure(p, "Ticket", run_dir, ref_ctx=ref_ctx, meta={"ticket": True})}</div></section>'
+            for i, p in enumerate(before, 1)]
+
+
+def progress_bar(counts, md):
+    """Segmented visual progress bar for checklist counts."""
+    p = counts["pass"]
+    pmd = md["passMockData"]
+    f = counts["fail"] + md["failMockData"]
+    nv = counts["notVerified"]
+    total = p + pmd + f + nv
+    if not total:
+        return ""
+    segs = []
+    for cls, n, label in (("seg-pass", p, "Passed (live)"),
+                          ("seg-md", pmd, "Passed (mocked data)"),
+                          ("seg-fail", f, "Failed"),
+                          ("seg-nv", nv, "Not verified")):
+        if n:
+            pct = (n * 100.0) / total
+            segs.append(f'<span class="seg {cls}" style="width:{pct:.2f}%" title="{label}: {n}"></span>')
+    return f'<div class="prog" role="img" aria-label="Checklist breakdown">{"".join(segs)}</div>'
 
 
 STYLE = """
+:root{
+  --bg:#f6f6f7;--surface:#ffffff;--subtle:#fafafa;--muted-bg:#f2f2f4;
+  --border:#e4e4e7;--border-strong:#d4d4d8;
+  --text:#111113;--text-2:#3f3f46;--muted:#71717a;
+  --ink-btn:#18181b;--ink-btn-fg:#ffffff;
+  --link:#0969da;--link-bg:rgba(9,105,218,.07);--link-border:rgba(9,105,218,.22);
+  --pass-fg:#166534;--pass-bg:#f0fdf4;--pass-bd:#bbf7d0;--pass-dot:#16a34a;
+  --fail-fg:#991b1b;--fail-bg:#fef2f2;--fail-bd:#fecaca;--fail-dot:#dc2626;
+  --nv-fg:#92400e;--nv-bg:#fffbeb;--nv-bd:#fde68a;--nv-dot:#d97706;
+  --md-fg:#075985;--md-bg:#f0f9ff;--md-bd:#bae6fd;--md-dot:#0284c7;
+  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,system-ui,sans-serif;
+  --radius:6px;
+}
+[data-theme="dark"]{
+  --bg:#0b0b0d;--surface:#131316;--subtle:#18181c;--muted-bg:#202026;
+  --border:#27272d;--border-strong:#383842;
+  --text:#f4f4f6;--text-2:#c4c4cc;--muted:#8e8e99;
+  --ink-btn:#f4f4f6;--ink-btn-fg:#111113;
+  --link:#58a6ff;--link-bg:rgba(88,166,255,.12);--link-border:rgba(88,166,255,.28);
+  --pass-fg:#86efac;--pass-bg:rgba(22,163,74,.14);--pass-bd:rgba(22,163,74,.32);--pass-dot:#22c55e;
+  --fail-fg:#fca5a5;--fail-bg:rgba(220,38,38,.16);--fail-bd:rgba(220,38,38,.36);--fail-dot:#ef4444;
+  --nv-fg:#fcd34d;--nv-bg:rgba(217,119,6,.15);--nv-bd:rgba(217,119,6,.34);--nv-dot:#f59e0b;
+  --md-fg:#7dd3fc;--md-bg:rgba(2,132,199,.16);--md-bd:rgba(2,132,199,.36);--md-dot:#38bdf8;
+}
 *{box-sizing:border-box}
-body{font:15px/1.5 system-ui,sans-serif;margin:0;background:#f4f5f7;color:#1d2125}
+html{scroll-behavior:smooth}
+body{font:13.5px/1.55 var(--sans);margin:0;background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased}
 [hidden]{display:none!important}
-.layout{display:grid;grid-template-columns:340px minmax(0,1fr);align-items:start}
-.side{position:sticky;top:0;height:100vh;overflow:auto;background:#fff;border-right:1px solid #dfe1e6;padding:12px}
-.content{min-width:0;padding:0 24px 48px;max-width:1700px}
-@media(max-width:900px){.layout{display:block}.side{position:static;height:auto;max-height:60vh}.content{padding:0 12px 32px}}
-header{padding:16px 0 4px}
-h1{margin:0 0 4px;font-size:22px}h2{font-size:18px;margin-top:28px}h3{margin:0 0 10px;font-size:15px}h4{margin:10px 0 6px;font-size:13px}
-.side h1{font-size:15px}
-.meta{color:#5e6c84}.sum{font-weight:600;margin:6px 0 0}
-.card{background:#fff;border:1px solid #dfe1e6;border-radius:8px;padding:14px;margin:14px 0;scroll-margin-top:12px}
-.pair{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
+:focus-visible{outline:2px solid var(--link);outline-offset:1px}
+.layout{display:grid;grid-template-columns:296px minmax(0,1fr);align-items:start}
+.side{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;background:var(--surface);border-right:1px solid var(--border);overflow:hidden}
+.side-top{padding:14px 14px 10px;border-bottom:1px solid var(--border);flex-shrink:0}
+.side-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 10px}
+.side h1{font-size:14px;font-weight:700;margin:0;letter-spacing:-.01em;font-family:var(--mono)}
+.side-search{display:none;margin:0 0 8px}.js .side-search{display:block}
+.side-search input{width:100%;padding:6px 9px;border:1px solid var(--border-strong);border-radius:var(--radius);font:inherit;font-size:12.5px;background:var(--subtle);color:var(--text)}
+.side-search input:focus{background:var(--surface);border-color:var(--link);outline:none}
+.side-nav{flex:1;overflow:auto;padding:6px 8px}
+.sections{padding:8px 10px;border-top:1px solid var(--border);font-size:12px;flex-shrink:0;background:var(--subtle);display:flex;flex-direction:column;gap:1px}
+.sections a{display:flex;align-items:center;justify-content:space-between;padding:4px 8px;border-radius:5px;color:var(--text-2);text-decoration:none;font-weight:500}
+.sections a:hover{background:var(--muted-bg);color:var(--text)}
+.content{min-width:0;padding:0 28px 72px;max-width:1620px}
+@media(max-width:960px){.layout{display:block}.side{position:static;height:auto;max-height:60vh;border-right:0;border-bottom:1px solid var(--border)}.content{padding:0 14px 48px}}
+header{padding:18px 0 14px;border-bottom:1px solid var(--border);margin-bottom:18px}
+.head-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{margin:0 0 4px;font-size:20px;font-weight:700;letter-spacing:-.02em}
+h2{font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;margin:22px 0 10px;color:var(--muted)}
+h3{margin:0;font-size:13.5px;font-weight:600}
+h4{margin:10px 0 6px;font-size:12.5px;color:var(--text-2);font-family:var(--mono)}
+.meta{color:var(--muted);font-size:12px;font-family:var(--mono)}
+.sum-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:10px}
+.sum{font-weight:600;font-size:14px;margin:0;color:var(--text)}
+.kpis{display:none;flex-wrap:wrap;gap:6px;margin-top:10px}.js .kpis{display:flex}
+.kpi{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);color:var(--text-2);font:inherit;font-size:12px;font-weight:500;cursor:pointer;transition:border-color .12s,background .12s}
+.kpi:hover{border-color:var(--border-strong);background:var(--subtle);color:var(--text)}
+.kpi strong{font-family:var(--mono);font-size:12.5px;color:var(--text);font-variant-numeric:tabular-nums}
+.kpi .dot{width:7px;height:7px;border-radius:50%;flex-shrink:0}
+.dot-pass{background:var(--pass-dot)}.dot-md{background:var(--md-dot)}.dot-fail{background:var(--fail-dot)}.dot-nv{background:var(--nv-dot)}.dot-warn{background:var(--fail-dot)}
+.prog{display:flex;height:4px;border-radius:2px;overflow:hidden;background:var(--border);margin:10px 0 0;max-width:480px;gap:1px}
+.prog .seg{display:block;height:100%}
+.seg-pass{background:var(--pass-dot)}.seg-md{background:var(--md-dot)}.seg-fail{background:var(--fail-dot)}.seg-nv{background:var(--nv-dot)}
+.toolbar{display:none;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-top:12px;padding-top:12px;border-top:1px solid var(--border)}.js .toolbar{display:flex}
+.tgroup{display:inline-flex;align-items:center;gap:1px;background:var(--muted-bg);border:1px solid var(--border);border-radius:var(--radius);padding:2px}
+.tgroup-lbl{font-size:11px;font-weight:600;color:var(--muted);padding:0 6px;text-transform:uppercase;letter-spacing:.04em}
+.tbtn{border:0;background:transparent;border-radius:4px;padding:3px 8px;cursor:pointer;font:inherit;font-size:12px;font-weight:500;color:var(--text-2)}
+.tbtn:hover{color:var(--text)}
+.tbtn.on{background:var(--surface);color:var(--text);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.07)}
+.tbtn-out{border:1px solid var(--border-strong);background:var(--surface);border-radius:var(--radius);padding:4px 9px;cursor:pointer;font:inherit;font-size:12px;font-weight:500;color:var(--text-2);display:inline-flex;align-items:center;gap:5px}
+.tbtn-out:hover{border-color:var(--text-2);color:var(--text);background:var(--subtle)}
+.tbtn-out.accent{border-color:var(--link-border);color:var(--link);background:var(--link-bg)}
+.tbtn-out.accent:hover{border-color:var(--link)}
+.fstat{margin-left:auto;font-size:12px;color:var(--muted);display:inline-flex;align-items:center;gap:8px;font-family:var(--mono)}
+.tbtn-link{border:0;background:none;color:var(--link);cursor:pointer;font:inherit;font-size:12px;font-weight:600;padding:0;text-decoration:underline}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:14px 16px;margin:12px 0;scroll-margin-top:16px}
+.card.row.kbd-focus{border-color:var(--link);box-shadow:0 0 0 2px var(--link-bg)}
+.card.row.pulse{animation:rowPulse 1.1s ease}
+@keyframes rowPulse{0%{box-shadow:0 0 0 3px var(--link)}100%{box-shadow:0 0 0 0 transparent}}
+.card.row[data-triage="ok"]{border-color:var(--pass-bd)}
+.card.row[data-triage="flag"]{border-color:var(--fail-bd)}
+.rowhead{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-bottom:10px;margin-bottom:10px;border-bottom:1px solid var(--border)}
+.rowhead h3{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.rn{font-family:var(--mono);font-size:12px;font-weight:700;color:var(--text);background:var(--muted-bg);border:1px solid var(--border);border-radius:4px;padding:1px 7px;text-decoration:none}
+.rn:hover{border-color:var(--link);color:var(--link)}
+.card-actions{display:none;align-items:center;gap:4px}.js .card-actions{display:inline-flex}
+.act-btn{border:1px solid var(--border);background:var(--surface);color:var(--muted);border-radius:5px;padding:2px 8px;font:inherit;font-size:11.5px;font-weight:500;cursor:pointer}
+.act-btn:hover{border-color:var(--border-strong);color:var(--text);background:var(--subtle)}
+.triage-btn.on[data-triage="ok"]{background:var(--pass-bg);border-color:var(--pass-bd);color:var(--pass-fg);font-weight:600}
+.triage-btn.on[data-triage="flag"]{background:var(--fail-bg);border-color:var(--fail-bd);color:var(--fail-fg);font-weight:600}
+.task{font-size:14px;font-weight:500;line-height:1.5;margin:0 0 12px;overflow-wrap:anywhere;color:var(--text)}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start;position:relative}
+@media(max-width:760px){.pair{grid-template-columns:1fr}}
 .cmp[data-mode=flip] .pair{grid-template-columns:1fr}
 .cmp[data-mode=flip] .pair figure{display:none}.cmp[data-mode=flip] .pair figure.on{display:block}
-.col{display:flex;flex-direction:column;gap:16px;min-width:0}
+.cmp[data-mode=curtain] .pair{grid-template-columns:1fr;overflow:hidden;border:1px solid var(--border);border-radius:var(--radius);background:var(--subtle)}
+.cmp[data-mode=curtain] .pair figure{grid-area:1/1;position:relative}
+.cmp[data-mode=curtain] .pair figure.fa{z-index:2;clip-path:inset(0 0 0 var(--split,50%))}
+.cmp[data-mode=curtain] .pair figure .shot-wrap{border:0;border-radius:0;background:transparent}
+.cmp[data-mode=curtain] .pair figure .name{display:none}
+.cmp[data-mode=curtain] .pair figure .tag{position:absolute;top:8px;z-index:4;background:rgba(17,17,19,.8);color:#fff;padding:2px 8px;border-radius:4px;margin:0;pointer-events:none;font-size:10.5px}
+.cmp[data-mode=curtain] .pair figure .tag span{color:#cbd5e1;margin-left:6px}
+.cmp[data-mode=curtain] .pair figure.fb .tag{left:8px}
+.cmp[data-mode=curtain] .pair figure.fa .tag{right:8px}
+.curtain-ui{display:none}
+.cmp[data-mode=curtain] .curtain-ui{display:block;position:absolute;inset:0;z-index:5;pointer-events:none}
+.curtain-line{position:absolute;top:0;bottom:0;left:var(--split,50%);width:2px;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.45);transform:translateX(-1px)}
+.curtain-line span{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:28px;height:28px;border-radius:50%;background:#111113;color:#fff;border:2px solid #fff;display:flex;align-items:center;justify-content:center;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,.35)}
+.curtain-range{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize;pointer-events:auto}
+.col{display:flex;flex-direction:column;gap:14px;min-width:0}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
-figure{margin:0;min-width:0}
-figure img{max-width:100%;height:auto;border:1px solid #dfe1e6;border-radius:4px;display:block;cursor:zoom-in}
-.empty{color:#6b778c;border:1px dashed #c1c7d0;border-radius:4px;padding:24px;text-align:center;margin:0}
-.tag{font-weight:600;text-transform:uppercase;font-size:12px;letter-spacing:.05em;color:#5e6c84;margin-bottom:6px}
-.tag span{text-transform:none;font-weight:400;letter-spacing:0;margin-left:6px}
-.name{font-size:12px;margin-top:6px;word-break:break-all;color:#6b778c}
-.warn{color:#c9372c;font-weight:600;margin:0 0 10px}
-.hint{color:#8a4b00;background:#fff4e5;border-radius:6px;padding:4px 10px;margin:0 0 10px;font-size:13px}
+figure{margin:0;min-width:0;display:flex;flex-direction:column}
+.shot-wrap{position:relative;background:var(--subtle);border:1px solid var(--border);border-radius:5px;overflow:hidden;display:flex;align-items:center;justify-content:center;min-height:84px}
+.shot-wrap:hover{border-color:var(--border-strong)}
+figure img{max-width:100%;max-height:360px;width:auto;height:auto;object-fit:contain;display:block;cursor:zoom-in}
+.cmp[data-mode=flip] figure img,.cmp[data-mode=curtain] figure img{max-height:460px}
+body.img-full figure img,body.img-full .cmp[data-mode=flip] figure img,body.img-full .cmp[data-mode=curtain] figure img{max-height:none;width:100%}
+.zoom-cue{position:absolute;right:8px;bottom:8px;background:rgba(17,17,19,.84);color:#fff;font-size:11px;font-weight:500;padding:2px 7px;border-radius:4px;opacity:0;pointer-events:none;transition:opacity .12s;font-family:var(--mono)}
+.shot-wrap:hover .zoom-cue{opacity:1}
+.empty{color:var(--muted);border:1px dashed var(--border-strong);border-radius:5px;padding:26px 14px;text-align:center;margin:0;background:var(--subtle);font-size:12.5px}
+.tag{display:flex;justify-content:space-between;align-items:baseline;font-weight:600;text-transform:uppercase;font-size:11px;letter-spacing:.05em;color:var(--text-2);margin-bottom:5px;cursor:pointer}
+.tag:hover{color:var(--link)}
+.tag span{text-transform:none;font-weight:500;letter-spacing:0;color:var(--muted);font-family:var(--mono);font-size:11px}
+.name{font-size:11px;margin-top:4px;word-break:break-all;color:var(--muted);font-family:var(--mono);cursor:pointer;display:inline-block}
+.name:hover{color:var(--link);text-decoration:underline}
+.warn{color:var(--fail-fg);background:var(--fail-bg);border:1px solid var(--fail-bd);border-radius:5px;padding:5px 10px;font-weight:600;font-size:12px;margin:0 0 10px;display:block;width:100%;text-align:left;font-family:inherit}
+.warn-btn{cursor:pointer}.warn-btn:hover{border-color:var(--fail-dot)}
+.hint{color:var(--nv-fg);background:var(--nv-bg);border:1px solid var(--nv-bd);border-radius:5px;padding:5px 10px;margin:0 0 10px;font-size:12.5px}
+.noshots{margin:4px 0 0;font-size:12.5px;font-style:italic}
 .rows{margin:0 0 10px;padding-left:20px}
-table{border-collapse:collapse;width:100%;background:#fff}td{border:1px solid #dfe1e6;padding:6px 10px;vertical-align:top}
-td.s{white-space:nowrap;font-weight:600;width:1%}
-.PASS{color:#1b7f3b}.FAIL{color:#c9372c}.NV{color:#b65c02}
-.PASS-MOCK{color:#1b6f7f;font-style:italic}.FAIL-MOCK{color:#a8322a;font-style:italic}
-.PASS-MD{color:#1b6f7f}.FAIL-MD{color:#a8322a}
-.badge{display:inline-block;border-radius:999px;padding:0 9px;font-size:11px;font-weight:700;letter-spacing:.03em;white-space:nowrap;line-height:19px}
-.badge.PASS{background:#dff5e6}.badge.FAIL{background:#fde2de}.badge.NV{background:#ffefd6}
-.badge.PASS-MD{background:#d6f0f5;font-style:normal}.badge.FAIL-MD{background:#fbd9d5;font-style:normal}
-.badge.PASS-MOCK{background:#e3f1f4}.badge.FAIL-MOCK{background:#f8e0dd}
-.badge.NIC{background:#ebecf0;color:#5e6c84}.badge.MOCKED{background:#d6f0f5;color:#0b5565}.badge.LIVE{background:#ebecf0;color:#44546f}
-.chip{font-size:12px;font-weight:400;color:#5e6c84}.kind{font-size:12px;font-weight:600;color:#5e6c84;text-transform:uppercase}
-.rn{margin-right:4px}.task{font-size:16px;margin:0 0 10px;overflow-wrap:anywhere}
-.srcnote{margin:0 0 8px;font-size:13px;color:#44546f}
-.tabs{display:none;gap:4px;flex-wrap:wrap;margin:0 0 10px}.js .tabs{display:flex}
-.tab,.mode,.pill,.lbbtns button{border:1px solid #c1c7d0;background:#fff;border-radius:6px;padding:3px 12px;cursor:pointer;font:inherit;font-size:13px;color:inherit}
-.tab.on,.mode.on{background:#0c66e4;border-color:#0c66e4;color:#fff}
-.stabs .tab{font-weight:600}
+table{border-collapse:collapse;width:100%;background:var(--surface);font-size:12.5px}
+td{border:1px solid var(--border);padding:6px 10px;vertical-align:top}
+tr:nth-child(even) td{background:var(--subtle)}
+tr.tbl-jump{cursor:pointer}
+tr.tbl-jump:hover td{background:var(--link-bg)}
+td.s{white-space:nowrap;font-weight:700;width:1%;font-family:var(--mono);font-size:11.5px}
+.PASS{color:var(--pass-fg)}.FAIL{color:var(--fail-fg)}.NV{color:var(--nv-fg)}
+.PASS-MOCK{color:var(--md-fg);font-style:italic}.FAIL-MOCK{color:var(--fail-fg);font-style:italic}
+.PASS-MD{color:var(--md-fg)}.FAIL-MD{color:var(--fail-fg)}
+.badge{display:inline-flex;align-items:center;border-radius:4px;padding:1px 7px;font-size:11px;font-weight:600;letter-spacing:.02em;white-space:nowrap;line-height:17px;border:1px solid transparent;font-family:var(--mono)}
+.badge.PASS{background:var(--pass-bg);color:var(--pass-fg);border-color:var(--pass-bd)}
+.badge.FAIL{background:var(--fail-bg);color:var(--fail-fg);border-color:var(--fail-bd)}
+.badge.NV{background:var(--nv-bg);color:var(--nv-fg);border-color:var(--nv-bd)}
+.badge.PASS-MD{background:var(--md-bg);color:var(--md-fg);border-color:var(--md-bd);font-style:normal}
+.badge.FAIL-MD{background:var(--fail-bg);color:var(--fail-fg);border-color:var(--fail-bd);font-style:normal}
+.badge.PASS-MOCK{background:var(--md-bg);color:var(--md-fg);border-color:var(--md-bd)}
+.badge.FAIL-MOCK{background:var(--fail-bg);color:var(--fail-fg);border-color:var(--fail-bd)}
+.badge.NIC{background:var(--muted-bg);color:var(--muted);border-color:var(--border)}
+.badge.MOCKED{background:var(--md-bg);color:var(--md-fg);border-color:var(--md-bd)}
+.badge.LIVE{background:var(--muted-bg);color:var(--text-2);border-color:var(--border)}
+.chip{font-size:11.5px;font-weight:500;color:var(--muted);display:inline-flex;align-items:center;gap:4px}
+.kind{font-size:10.5px;font-weight:600;color:var(--muted);text-transform:uppercase;background:var(--subtle);border:1px solid var(--border);border-radius:4px;padding:1px 5px;letter-spacing:.04em;font-family:var(--mono)}
+.srcnote{margin:0 0 8px;font-size:12.5px;color:var(--text-2);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tabs{display:none;gap:4px;flex-wrap:wrap;margin:0 0 8px}.js .tabs{display:flex}
+.tab,.mode,.pill{border:1px solid var(--border);background:var(--surface);border-radius:5px;padding:3px 9px;cursor:pointer;font:inherit;font-size:12px;font-weight:500;color:var(--text-2)}
+.tab:hover,.mode:hover,.pill:hover{border-color:var(--border-strong);color:var(--text);background:var(--subtle)}
+.tab.on,.mode.on{background:var(--ink-btn);border-color:var(--ink-btn);color:var(--ink-btn-fg);font-weight:600}
+.stabs{border-bottom:1px solid var(--border);padding-bottom:8px;margin-bottom:10px}
+.wtabs .tab{font-family:var(--mono);font-size:11.5px}
+.preview-btn{margin-left:auto;border-color:var(--border-strong);color:var(--text)}
 .js .src{display:none}.js .src.on{display:block}
 .js .vp{display:none}.js .vp.on{display:block}
 .vph{display:none}.src.allw .vph,html:not(.js) .vph{display:block}
-.vp .cmp{margin-bottom:14px}.cmphead{display:flex;gap:10px;align-items:center;margin:0 0 6px;flex-wrap:wrap;min-height:26px}
-.vname{font-weight:600}.ctrl{display:none;gap:4px;align-items:center}.js .ctrl{display:inline-flex}.now{font-size:12px;color:#5e6c84;margin-left:6px}
-.notes{margin-top:12px;border-top:1px solid #ebecf0;padding-top:8px}.notes dl{margin:6px 0 0;display:grid;grid-template-columns:auto 1fr;gap:4px 12px}
-.notes dt{font-weight:600;color:#5e6c84}.notes dd{margin:0;overflow-wrap:anywhere}
+.vp .cmp{margin-bottom:14px}.vp .cmp:last-child{margin-bottom:0}
+.cmphead{display:flex;gap:8px;align-items:center;margin:0 0 8px;flex-wrap:wrap;min-height:26px}
+.vname{font-weight:600;font-size:12.5px;color:var(--text);font-family:var(--mono)}
+.ctrl{display:none;gap:4px;align-items:center;flex-wrap:wrap;flex:1}.js .ctrl{display:inline-flex}
+.now{font-size:11.5px;font-weight:600;color:var(--link);margin-left:4px;font-family:var(--mono)}
+.xrefs-bar{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-top:10px;padding-top:8px;border-top:1px dashed var(--border);font-size:11.5px}
+.xrefs-lbl{color:var(--muted);font-weight:600;text-transform:uppercase;font-size:10.5px;letter-spacing:.04em;margin-right:3px;font-family:var(--mono)}
+.xref-chip{display:inline-flex;align-items:center;gap:3px;padding:1px 7px;border-radius:4px;border:1px solid var(--link-border);background:var(--link-bg);color:var(--link);text-decoration:none;font-family:var(--mono);font-size:11px;font-weight:500;cursor:pointer}
+.xref-chip:hover{border-color:var(--link);text-decoration:underline}
+.xref-chip.xref-in{border-color:var(--border);background:var(--subtle);color:var(--text-2)}
+.xref-chip.xref-in:hover{border-color:var(--link);color:var(--link)}
+.xref{display:inline;padding:0;border:0;background:none;font:inherit;color:var(--link);cursor:pointer;text-decoration:none;border-bottom:1px dotted var(--link-border)}
+.xref:hover{border-bottom-style:solid}
+.xref .ev-code{color:var(--link);border-color:var(--link-border);background:var(--link-bg)}
+.xref:hover .ev-code{border-color:var(--link)}
+.notes{margin-top:10px;border-top:1px solid var(--border);padding-top:8px}
+.notes > summary{cursor:pointer;font-weight:600;font-size:12.5px;color:var(--text-2);list-style:none;display:inline-flex;align-items:center;gap:6px;user-select:none;padding:2px 6px;margin:-2px -6px;border-radius:4px}
+.notes > summary::-webkit-details-marker{display:none}
+.notes > summary::before{content:"▸";font-size:11px;color:var(--muted);transition:transform .12s;display:inline-block;width:11px}
+.notes[open] > summary::before{transform:rotate(90deg)}
+.notes > summary:hover{color:var(--text);background:var(--muted-bg)}
+.notes-meta{font-weight:500;font-size:11px;color:var(--muted);font-family:var(--mono);background:var(--muted-bg);border:1px solid var(--border);border-radius:4px;padding:0 6px;line-height:17px}
+.notes dl{margin:8px 0 0;display:grid;grid-template-columns:84px minmax(0,1fr);gap:8px 12px;background:var(--subtle);border:1px solid var(--border);border-radius:5px;padding:10px 12px;font-size:12.5px}
+@media(max-width:640px){.notes dl{grid-template-columns:1fr;gap:4px}}
+.notes dt{font-weight:600;color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.04em;padding-top:2px;font-family:var(--mono)}
+.notes dd{margin:0;overflow-wrap:anywhere;color:var(--text)}
+.notes dd > .badge{margin-bottom:6px}
+.ev-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px}
+.ev-list li{display:grid;grid-template-columns:72px minmax(0,1fr);align-items:baseline;gap:8px;line-height:1.5;padding:3px 0;border-bottom:1px solid var(--border)}
+.ev-list li:last-child{border-bottom:0;padding-bottom:0}
+.ev-list li:not(:has(.ev-tag)){grid-template-columns:minmax(0,1fr)}
+.ev-tag{font-family:var(--mono);font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;padding:1px 5px;border-radius:3px;border:1px solid var(--border);background:var(--surface);color:var(--muted);text-align:center;white-space:nowrap}
+.ev-tag-caveat{color:var(--nv-fg);border-color:var(--nv-bd);background:var(--nv-bg)}
+.ev-tag-baseline{color:var(--text-2);border-color:var(--border-strong)}
+.ev-tag-mock{color:var(--md-fg);border-color:var(--md-bd);background:var(--md-bg)}
+.ev-tag-ticket{color:var(--link);border-color:var(--link-border);background:var(--link-bg)}
+.ev-tag-shots{color:var(--text-2)}
+.ev-tag-measure{color:var(--text-2)}
+.ev-text{min-width:0}
+.ev-code{font-family:var(--mono);font-size:11.5px;background:var(--muted-bg);color:var(--text);padding:0 4px;border-radius:3px;border:1px solid var(--border);word-break:break-word}
 .um{margin:10px 0 18px}
-.pills{display:none;flex-wrap:wrap;gap:6px;margin:10px 0}.js .pills{display:flex}
-.pill.on{background:#1d2125;color:#fff;border-color:#1d2125}
-.nav{list-style:none;margin:0;padding:0}
-.navitem{display:grid;grid-template-columns:2.2em 1fr;gap:2px 6px;padding:6px 8px;border-radius:6px;text-decoration:none;color:inherit;font-size:13px;line-height:1.35;border:1px solid transparent}
-.navitem:hover{background:#f4f5f7;border-color:#dfe1e6}.navitem .nn{font-weight:700;color:#5e6c84}.navitem .badge{grid-column:2;justify-self:start}
-.nt{overflow-wrap:anywhere}
-.sections{margin:12px 0 0;padding-top:8px;border-top:1px solid #ebecf0;font-size:13px}.sections a{display:block;padding:2px 8px}
-details{margin-top:12px}summary{cursor:pointer;font-weight:600}pre{white-space:pre-wrap;background:#fff;border:1px solid #dfe1e6;padding:10px;border-radius:6px}
-.lb{position:fixed;inset:0;z-index:99;background:rgba(9,30,66,.92);display:flex;flex-direction:column}
-.lbbar{display:flex;gap:12px;justify-content:space-between;align-items:center;padding:8px 14px;color:#fff;flex-wrap:wrap}
-.lbbtns{display:flex;gap:6px}.lbbtns button{background:#fff}.lbcap{font-size:13px;overflow-wrap:anywhere}
-.stage{flex:1;overflow:auto;display:flex;padding:0 14px 14px}
-.stage img{margin:auto;max-width:100%;max-height:calc(100vh - 80px);cursor:zoom-in;background:#fff}
-.lb.full .stage img{max-width:none;max-height:none;cursor:zoom-out}
+.pills{display:none;flex-wrap:wrap;gap:4px;margin:0}.js .pills{display:flex}
+.pill{font-size:11.5px;padding:2px 7px;border-radius:4px}
+.pill.on{background:var(--ink-btn);color:var(--ink-btn-fg);border-color:var(--ink-btn)}
+.nav{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:1px}
+.navitem{display:grid;grid-template-columns:2em 1fr;gap:2px 6px;padding:6px 8px;border-radius:5px;text-decoration:none;color:inherit;font-size:12px;line-height:1.35;border:1px solid transparent}
+.navitem:hover{background:var(--subtle);border-color:var(--border)}
+.navitem.active{background:var(--muted-bg);border-color:var(--border-strong)}
+.navitem .nn{font-weight:700;color:var(--muted);font-family:var(--mono);font-variant-numeric:tabular-nums}
+.navitem.active .nn{color:var(--text)}
+.navitem .badge{grid-column:2;justify-self:start;font-size:10px;line-height:15px;padding:0 5px}
+.navitem[data-triage="ok"] .nn::after{content:"✓";color:var(--pass-dot);margin-left:2px}
+.navitem[data-triage="flag"] .nn::after{content:"⚑";color:var(--fail-dot);margin-left:2px}
+.nt{overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+main > details{margin-top:12px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:10px 14px}
+main > details > summary{cursor:pointer;font-weight:600;font-size:13px;color:var(--text);list-style:none;display:flex;align-items:center;gap:8px;user-select:none}
+main > details > summary::-webkit-details-marker{display:none}
+main > details > summary::before{content:"▸";font-size:11px;color:var(--muted);transition:transform .12s;display:inline-block;width:11px}
+main > details[open] > summary::before{transform:rotate(90deg)}
+main > details[open] > summary{margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--border)}
+main > details ul{margin:0;padding-left:20px;font-family:var(--mono);font-size:12px;color:var(--text-2)}
+pre{white-space:pre-wrap;background:var(--subtle);border:1px solid var(--border);padding:12px 14px;border-radius:5px;font-family:var(--mono);font-size:12px;line-height:1.5;max-height:70vh;overflow:auto;margin:0}
+/* ---- Visual Diff Studio Lightbox ---- */
+.lb{position:fixed;inset:0;z-index:100;background:#0b0b0e;color:#f4f4f6;display:flex;flex-direction:column;user-select:none}
+.lb[data-matte="light"] .lb-body{background:#e4e4e7}
+.lb[data-matte="check"] .lb-body{background-color:#1a1a1f;background-image:linear-gradient(45deg,#25252d 25%,transparent 25%),linear-gradient(-45deg,#25252d 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#25252d 75%),linear-gradient(-45deg,transparent 75%,#25252d 75%);background-size:20px 20px;background-position:0 0,0 10px,10px -10px,-10px 0}
+.lbbar{display:flex;gap:8px;justify-content:space-between;align-items:center;padding:8px 14px;background:#131318;border-bottom:1px solid #272730;flex-wrap:wrap;flex-shrink:0}
+.lbmeta{display:flex;align-items:center;gap:8px;min-width:0;max-width:360px}
+.lbcap{font-size:12px;font-family:var(--mono);color:#c4c4cc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lbmodes{display:inline-flex;gap:2px;background:#0b0b0e;border:1px solid #272730;border-radius:6px;padding:2px}
+.lbmodes button{border:0;background:transparent;color:#a1a1aa;border-radius:4px;padding:4px 9px;cursor:pointer;font:inherit;font-size:12px;font-weight:500}
+.lbmodes button:hover{color:#fff}
+.lbmodes button.on{background:#272730;color:#fff;font-weight:600}
+.lbbtns{display:flex;gap:4px;flex-wrap:wrap;align-items:center}
+.lbbtns button,.lbsub button,.lbsub select{border:1px solid #2e2e38;background:#1b1b22;color:#e4e4e7;border-radius:5px;padding:4px 8px;cursor:pointer;font:inherit;font-size:12px;font-weight:500}
+.lbbtns button:hover,.lbsub button:hover{background:#262630;border-color:#454554;color:#fff}
+.lbbtns button.on,.lbsub button.on{background:#0969da;border-color:#0969da;color:#fff}
+.lbsub{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:6px 14px;background:#101014;border-bottom:1px solid #22222b;font-size:12px;color:#a1a1aa;flex-shrink:0}
+.lbsub label{display:inline-flex;align-items:center;gap:6px;font-family:var(--mono);font-size:11.5px}
+.lbsub input[type=range]{width:130px;accent-color:#58a6ff}
+.lbstat{font-family:var(--mono);font-size:11.5px;color:#f4f4f6;background:#1c1c24;border:1px solid #2e2e38;padding:2px 8px;border-radius:4px}
+.lb-body{flex:1;position:relative;overflow:hidden;background:#0e0e12;display:flex;flex-direction:column}
+.stage{flex:1;overflow:auto;display:flex;padding:20px;position:relative}
+.stage img,.lb-sbs img,.lb-overlay img,.lb-diff canvas{background:#fff;box-shadow:0 8px 32px rgba(0,0,0,.45);display:block}
+.stage img{margin:auto;max-width:100%;max-height:calc(100vh - 170px);cursor:zoom-in}
+.lb.full .stage img{max-width:none;max-height:none;cursor:grab}
+.lb.dragging .stage,.lb.dragging .stage img,.lb.dragging .lb-sbs-pane{cursor:grabbing!important}
+.lb.pixelated img,.lb.pixelated canvas{image-rendering:pixelated}
+.lb-sbs{flex:1;overflow:hidden;display:grid;grid-template-columns:1fr 1fr;gap:1px;background:#272730}
+@media(max-width:860px){.lb-sbs{grid-template-columns:1fr}}
+.lb-sbs-pane{overflow:auto;background:inherit;display:flex;flex-direction:column;padding:12px;position:relative}
+.lb-sbs-head{position:sticky;top:0;left:0;z-index:3;display:flex;justify-content:space-between;align-items:center;padding:4px 8px;margin-bottom:8px;background:rgba(19,19,24,.9);border:1px solid #272730;border-radius:4px;font-family:var(--mono);font-size:11.5px;color:#d4d4d8}
+.lb-sbs-pane img{margin:auto;max-width:100%;height:auto}
+.lb.full .lb-sbs-pane img{max-width:none}
+.lb-overlay{flex:1;overflow:auto;display:flex;padding:20px;position:relative}
+.lb-ov-frame{margin:auto;position:relative;display:inline-block;line-height:0}
+.lb-ov-frame img{max-width:100%;max-height:calc(100vh - 180px);width:auto;height:auto}
+.lb.full .lb-ov-frame img{max-width:none;max-height:none}
+.lb-ov-top{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}
+.lb-ov-curtain{position:absolute;inset:0;z-index:4;pointer-events:none}
+.lb-ov-line{position:absolute;top:0;bottom:0;left:var(--lbsplit,50%);width:2px;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.6);transform:translateX(-1px)}
+.lb-ov-line span{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:30px;height:30px;border-radius:50%;background:#0969da;color:#fff;border:2px solid #fff;display:flex;align-items:center;justify-content:center;font-size:13px;box-shadow:0 2px 10px rgba(0,0,0,.5)}
+.lb-ov-range{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize;pointer-events:auto}
+.lb-ov-badge{position:absolute;top:10px;z-index:5;background:rgba(11,11,14,.84);color:#fff;font-family:var(--mono);font-size:11px;line-height:1.4;padding:3px 8px;border-radius:4px;border:1px solid rgba(255,255,255,.18);pointer-events:none}
+.lb-ov-badge.b{left:10px}.lb-ov-badge.a{right:10px}
+.lb-diff{flex:1;overflow:auto;display:flex;padding:20px;position:relative}
+.lb-diff canvas{margin:auto;max-width:100%;max-height:calc(100vh - 180px)}
+.lb.full .lb-diff canvas{max-width:none;max-height:none}
+.lb-xhair{position:absolute;inset:0;pointer-events:none;z-index:12;overflow:hidden}
+.lb-xh-h{position:absolute;left:0;right:0;height:1px;background:rgba(56,189,248,.75)}
+.lb-xh-v{position:absolute;top:0;bottom:0;width:1px;background:rgba(56,189,248,.75)}
+.lb-xh-hud{position:absolute;background:rgba(11,11,14,.9);color:#38bdf8;border:1px solid rgba(56,189,248,.4);font-family:var(--mono);font-size:11px;padding:2px 6px;border-radius:4px;white-space:nowrap}
+.lb-strip{display:flex;align-items:center;gap:6px;padding:6px 14px;background:#131318;border-top:1px solid #272730;overflow-x:auto;flex-shrink:0}
+.lb-thumb{display:inline-flex;align-items:center;gap:6px;padding:3px 7px;border:1px solid #272730;background:#1b1b22;color:#a1a1aa;border-radius:4px;cursor:pointer;font-family:var(--mono);font-size:11px;flex-shrink:0}
+.lb-thumb:hover{border-color:#52525b;color:#fff}
+.lb-thumb.on{border-color:#58a6ff;background:#1e293b;color:#fff}
+.lb-thumb img{width:28px;height:20px;object-fit:cover;border-radius:2px;background:#fff}
+.lbfoot{padding:5px 14px;font-size:11px;font-family:var(--mono);color:#71717a;text-align:center;border-top:1px solid #1e1e26;background:#0e0e12;flex-shrink:0}
 body.lbopen{overflow:hidden}
+.btt{position:fixed;right:20px;bottom:20px;z-index:40;border:1px solid var(--border-strong);background:var(--surface);color:var(--text);border-radius:6px;padding:6px 11px;font:inherit;font-size:12px;font-weight:600;cursor:pointer;box-shadow:0 4px 12px rgba(0,0,0,.1)}
+.btt:hover{border-color:var(--link);color:var(--link)}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:200;background:#18181b;color:#f4f4f6;border:1px solid #3f3f46;padding:6px 14px;border-radius:6px;font-family:var(--mono);font-size:12px;box-shadow:0 8px 24px rgba(0,0,0,.28);pointer-events:none}
+.modal-bg{position:fixed;inset:0;z-index:150;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:20px}
+.modal{background:var(--surface);color:var(--text);border:1px solid var(--border-strong);border-radius:8px;max-width:520px;width:100%;padding:16px 18px;box-shadow:0 16px 40px rgba(0,0,0,.3)}
+.modal-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid var(--border)}
+.modal-head h3{margin:0;font-size:14px}
+.kbd-grid{display:grid;grid-template-columns:110px 1fr;gap:6px 12px;font-size:12.5px;align-items:center}
+kbd{font-family:var(--mono);font-size:11px;background:var(--muted-bg);border:1px solid var(--border-strong);border-radius:4px;padding:1px 6px;color:var(--text)}
 """
 
 SCRIPT = r"""
@@ -898,53 +1499,615 @@ var d=document;d.documentElement.className+=' js';
 function all(r,s){return Array.prototype.slice.call(r.querySelectorAll(s));}
 function kids(e,c){return Array.prototype.filter.call(e.children,function(x){return x.classList.contains(c);});}
 all(d,'img[data-ref]').forEach(function(i){var s=d.getElementById(i.getAttribute('data-ref'));if(s){i.src=s.src;}});
-function setFilter(f){
-  all(d,'.pill').forEach(function(p){p.classList.toggle('on',p.getAttribute('data-filter')===f);});
-  all(d,'[data-cats]').forEach(function(e){
-    e.hidden=!(f==='all'||(' '+e.getAttribute('data-cats')+' ').indexOf(' '+f+' ')>-1);
-  });
+
+var toastEl=d.getElementById('toast'),toastTimer=0;
+function toast(msg){
+  if(!toastEl){return;}
+  toastEl.textContent=msg;toastEl.hidden=false;
+  clearTimeout(toastTimer);toastTimer=setTimeout(function(){toastEl.hidden=true;},2000);
 }
+function copyText(txt,label){
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(txt).then(function(){toast(label||'Copied');}).catch(function(){toast('Copy failed');});
+  }else{
+    var ta=d.createElement('textarea');ta.value=txt;ta.style.position='fixed';ta.style.opacity='0';
+    d.body.appendChild(ta);ta.select();try{d.execCommand('copy');toast(label||'Copied');}catch(e){}
+    d.body.removeChild(ta);
+  }
+}
+
+// ---- Theme ----
+var themeKey='ev-theme';
+try{if(localStorage.getItem(themeKey)==='dark'){d.documentElement.setAttribute('data-theme','dark');}}catch(e){}
+var themeBtn=d.getElementById('theme-toggle');
+function syncThemeBtn(){if(themeBtn){themeBtn.textContent=d.documentElement.getAttribute('data-theme')==='dark'?'☀ Light':'☾ Dark';}}
+syncThemeBtn();
+
+// ---- Filters & Search ----
+var activeFilter='all',searchQuery='',searchInput=d.getElementById('row-search');
+var fstat=d.getElementById('filter-status'),fcount=d.getElementById('filter-count');
+function applyFilters(){
+  var q=searchQuery.trim().toLowerCase(),total=0,shown=0;
+  all(d,'.pill').forEach(function(p){p.classList.toggle('on',p.getAttribute('data-filter')===activeFilter);});
+  all(d,'section.card.row[data-cats]').forEach(function(card){
+    total++;
+    var catOk=activeFilter==='all'||(' '+card.getAttribute('data-cats')+' ').indexOf(' '+activeFilter+' ')>-1;
+    var txtOk=!q||card.textContent.toLowerCase().indexOf(q)>-1;
+    var vis=catOk&&txtOk;
+    card.hidden=!vis;
+    if(vis){shown++;}
+    var nav=d.querySelector('.navitem[href="#'+card.id+'"]');
+    if(nav&&nav.parentNode){nav.parentNode.hidden=!vis;}
+  });
+  if(fstat&&fcount){
+    var filtering=activeFilter!=='all'||!!q;
+    fstat.hidden=!filtering;
+    if(filtering){fcount.textContent='Showing '+shown+' of '+total+' rows';}
+  }
+}
+function setFilter(f){activeFilter=f;applyFilters();}
+if(searchInput){searchInput.addEventListener('input',function(){searchQuery=searchInput.value;applyFilters();});}
+
+// ---- Jump & Highlight ----
+function jumpToRow(id){
+  var tgt=d.getElementById(id);if(!tgt){return;}
+  if(tgt.hidden){activeFilter='all';searchQuery='';if(searchInput){searchInput.value='';}applyFilters();}
+  if(tgt.tagName==='DETAILS'){tgt.open=true;}
+  tgt.scrollIntoView({behavior:'smooth',block:'start'});
+  tgt.classList.remove('pulse');void tgt.offsetWidth;tgt.classList.add('pulse');
+  setFocusedCard(tgt);
+}
+var focusedCard=null;
+function setFocusedCard(card){
+  if(focusedCard){focusedCard.classList.remove('kbd-focus');}
+  focusedCard=card&&card.classList&&card.classList.contains('row')?card:null;
+  if(focusedCard){focusedCard.classList.add('kbd-focus');}
+}
+
+// ---- Reviewer Triage (localStorage) ----
+var triageKey='ev-triage:'+(d.title||'run');
+var triageState={};
+try{triageState=JSON.parse(localStorage.getItem(triageKey)||'{}')||{};}catch(e){triageState={};}
+var revStat=d.getElementById('rev-stat');
+function applyTriageUI(){
+  var cards=all(d,'section.card.row'),done=0,flagged=0;
+  cards.forEach(function(c){
+    var st=triageState[c.id]||'';
+    if(st){c.setAttribute('data-triage',st);done++;if(st==='flag'){flagged++;}}
+    else{c.removeAttribute('data-triage');}
+    all(c,'.triage-btn').forEach(function(b){b.classList.toggle('on',b.getAttribute('data-triage')===st);});
+    var nav=d.querySelector('.navitem[href="#'+c.id+'"]');
+    if(nav){if(st){nav.setAttribute('data-triage',st);}else{nav.removeAttribute('data-triage');}}
+  });
+  if(revStat){revStat.textContent=done+'/'+cards.length+' reviewed'+(flagged?' · '+flagged+' flagged':'');}
+}
+applyTriageUI();
+function toggleTriage(rowId,val){
+  triageState[rowId]=(triageState[rowId]===val)?'':val;
+  if(!triageState[rowId]){delete triageState[rowId];}
+  try{localStorage.setItem(triageKey,JSON.stringify(triageState));}catch(e){}
+  applyTriageUI();
+}
+function exportReview(){
+  var lines=['# '+d.title+' — Review Summary',''];
+  var cards=all(d,'section.card.row');
+  var ok=[],fl=[],un=[];
+  cards.forEach(function(c){
+    var rn=c.querySelector('.rn'),tk=c.querySelector('.task'),bd=c.querySelector('.rowhead .badge');
+    var item='- '+(rn?rn.textContent:'Row')+' ['+(bd?bd.textContent:'?')+']: '+(tk?tk.textContent.trim():'');
+    var st=triageState[c.id];
+    if(st==='ok'){ok.push(item);}else if(st==='flag'){fl.push(item);}else{un.push(item);}
+  });
+  if(fl.length){lines.push('## Flagged ('+fl.length+')');lines=lines.concat(fl,['']);}
+  if(ok.length){lines.push('## Approved ('+ok.length+')');lines=lines.concat(ok,['']);}
+  if(un.length){lines.push('## Unreviewed ('+un.length+')');lines=lines.concat(un,['']);}
+  copyText(lines.join('\n'),'Copied Markdown review summary');
+}
+
+// ---- Card compare helpers ----
 function now(cmp){
   var on=cmp.querySelector('figure.on'),n=cmp.querySelector('.now');
   if(n){n.textContent=cmp.getAttribute('data-mode')==='flip'&&on?'showing '+(on.classList.contains('fb')?'Before':'After'):'';}
 }
 all(d,'.cmp').forEach(now);
-var lb=d.getElementById('lb'),lbimg=d.getElementById('lbimg'),lbcap=d.getElementById('lbcap'),items=[],idx=0;
+d.addEventListener('input',function(ev){
+  var t=ev.target;
+  if(t.classList&&t.classList.contains('curtain-range')){
+    var cmp=t.closest('.cmp');if(cmp){cmp.style.setProperty('--split',t.value+'%');}
+  }
+});
+
+// ---- Visual Diff Studio Lightbox ----
+var lb=d.getElementById('lb'),lbbody=d.getElementById('lbbody');
+var lbimg=d.getElementById('lbimg'),lbcap=d.getElementById('lbcap'),lbside=d.getElementById('lbside');
+var lbstage=d.getElementById('lbstage'),lbsbsWrap=d.getElementById('lbsbswrap');
+var lbsbs1=d.getElementById('lbsbs1'),lbsbs2=d.getElementById('lbsbs2'),lbsbs1cap=d.getElementById('lbsbs1cap'),lbsbs2cap=d.getElementById('lbsbs2cap');
+var lbsbsP1=d.getElementById('lbsbsp1'),lbsbsP2=d.getElementById('lbsbsp2');
+var lbovWrap=d.getElementById('lbovwrap'),lbovB=d.getElementById('lbovb'),lbovA=d.getElementById('lbova');
+var lbovCurt=d.getElementById('lbovcurt'),lbovRange=d.getElementById('lbovrange');
+var lbovLblB=d.getElementById('lbovlblb'),lbovLblA=d.getElementById('lbovlbla');
+var lbdiffWrap=d.getElementById('lbdiffwrap'),lbdiffCanvas=d.getElementById('lbdiffcanvas'),lbdiffStat=d.getElementById('lbdiffstat');
+var lbsub=d.getElementById('lbsub'),lbsubCurt=d.getElementById('lbsub-curt'),lbsubOnion=d.getElementById('lbsub-onion'),lbsubDiff=d.getElementById('lbsub-diff');
+var lbcurtVal=d.getElementById('lbcurtval'),lbonionRange=d.getElementById('lbonionrange'),lbonionVal=d.getElementById('lbonionval');
+var lbthreshRange=d.getElementById('lbthreshrange'),lbthreshVal=d.getElementById('lbthreshval'),lbdiffOnlyBtn=d.getElementById('lbdiffonly');
+var lbticketSel=d.getElementById('lbticketsel'),lbticketWrap=d.getElementById('lbticketwrap');
+var lbstrip=d.getElementById('lbstrip'),lbfit=d.getElementById('lbfit');
+var lbxhair=d.getElementById('lbxhair'),lbxhH=d.getElementById('lbxhh'),lbxhV=d.getElementById('lbxhv'),lbxhHud=d.getElementById('lbxhhud');
+var lbpixBtn=d.getElementById('lbpixbtn'),lbxhBtn=d.getElementById('lbxhbtn'),lbmatteBtn=d.getElementById('lbmattebtn');
+
+var items=[],pairA=null,pairB=null,idx=0,zoom=0,mode='single';
+var onionAlpha=0.5,diffThresh=16,diffOnly=false,matteIdx=0,mattes=['dark','light','check'];
+var xhairOn=false,ticketOverrideFig=null;
+
+function allTicketFigs(){return all(d,'.shot-wrap[data-ticket-id]').map(function(w){return w.closest('figure');}).filter(Boolean);}
+function figPath(f){var w=f&&f.querySelector('.shot-wrap');return (w&&w.getAttribute('data-path'))||(f&&f.querySelector('.name')?f.querySelector('.name').textContent:'');}
+function populateTicketPicker(){
+  if(!lbticketSel||!lbticketWrap){return;}
+  var tfigs=allTicketFigs();
+  if(!tfigs.length){lbticketWrap.hidden=true;return;}
+  lbticketWrap.hidden=false;
+  while(lbticketSel.firstChild){lbticketSel.removeChild(lbticketSel.firstChild);}
+  var o0=d.createElement('option');o0.value='';o0.textContent='Compare w/ Ticket…';lbticketSel.appendChild(o0);
+  tfigs.forEach(function(f){
+    var w=f.querySelector('.shot-wrap');
+    var o=d.createElement('option');
+    o.value=w?w.getAttribute('data-ticket-id'):'';
+    var p=figPath(f)||o.value;
+    o.textContent=p.split('/').pop();
+    lbticketSel.appendChild(o);
+  });
+}
+populateTicketPicker();
+
+function figLabel(f){
+  if(!f){return '';}
+  var t=f.querySelector('.tag'),n=figPath(f);
+  return (t?t.textContent.trim():'')+(n?' · '+n:'');
+}
+function figShort(f){
+  if(!f){return '';}
+  var side=f.classList.contains('fb')?'Before':(f.classList.contains('fa')?'After':'Ticket');
+  var p=figPath(f)||'';
+  var m=p.match(/(\d+x\d+)/);
+  return side+(m?' '+m[1]:'');
+}
+function getPairFigs(){
+  if(ticketOverrideFig&&items[idx]){
+    return [ticketOverrideFig,items[idx]];
+  }
+  if(pairB&&pairA){return [pairB,pairA];}
+  if(items.length>=2){return [items[0],items[1]];}
+  return [items[0]||null,null];
+}
+function setLbMode(m){
+  var pair=getPairFigs();
+  var canCompare=!!(pair[0]&&pair[1]);
+  if(!canCompare&&m!=='single'){m='single';}
+  mode=m;
+  all(lb,'[data-lbmode]').forEach(function(b){
+    b.classList.toggle('on',b.getAttribute('data-lbmode')===mode);
+    if(b.getAttribute('data-lbmode')!=='single'){b.disabled=!canCompare;}
+  });
+  var sbsBtn=d.getElementById('lbsbs');
+  if(sbsBtn){sbsBtn.classList.toggle('on',mode==='sbs');}
+  show();
+}
+function applyZoom(){
+  var isFull=zoom>0;
+  lb.classList.toggle('full',isFull);
+  lbfit.textContent=isFull?Math.round(zoom*100)+'%':'Fit';
+  function sizeImg(el){
+    if(!el){return;}
+    if(!isFull){el.style.width='';}
+    else if(el.naturalWidth){el.style.width=Math.round(el.naturalWidth*zoom)+'px';}
+  }
+  sizeImg(lbimg);sizeImg(lbsbs1);sizeImg(lbsbs2);sizeImg(lbovB);
+  if(lbovA){lbovA.style.width=isFull&&lbovB&&lbovB.naturalWidth?Math.round(lbovB.naturalWidth*zoom)+'px':'';}
+  if(lbdiffCanvas){
+    if(!isFull){lbdiffCanvas.style.width='';}
+    else if(lbdiffCanvas.width){lbdiffCanvas.style.width=Math.round(lbdiffCanvas.width*zoom)+'px';}
+  }
+}
+function computeDiff(src1,src2){
+  if(!lbdiffCanvas||!lbdiffStat){return;}
+  var i1=new Image(),i2=new Image(),loaded=0;
+  function done(){
+    loaded++;if(loaded<2){return;}
+    var w=Math.max(i1.naturalWidth||0,i2.naturalWidth||0);
+    var h=Math.max(i1.naturalHeight||0,i2.naturalHeight||0);
+    if(!w||!h){lbdiffStat.textContent='Cannot compute diff';return;}
+    var c1=d.createElement('canvas'),c2=d.createElement('canvas');
+    c1.width=c2.width=lbdiffCanvas.width=w;c1.height=c2.height=lbdiffCanvas.height=h;
+    var x1=c1.getContext('2d'),x2=c2.getContext('2d'),xo=lbdiffCanvas.getContext('2d');
+    x1.fillStyle='#ffffff';x1.fillRect(0,0,w,h);x1.drawImage(i1,0,0);
+    x2.fillStyle='#ffffff';x2.fillRect(0,0,w,h);x2.drawImage(i2,0,0);
+    try{
+      var d1=x1.getImageData(0,0,w,h).data,d2=x2.getImageData(0,0,w,h).data;
+      var out=xo.createImageData(w,h),od=out.data;
+      var changed=0,total=w*h,th=diffThresh;
+      for(var p=0;p<od.length;p+=4){
+        var dr=Math.abs(d1[p]-d2[p]),dg=Math.abs(d1[p+1]-d2[p+1]),db=Math.abs(d1[p+2]-d2[p+2]);
+        var diff=Math.max(dr,dg,db);
+        if(diff>th){
+          changed++;
+          od[p]=244;od[p+1]=63;od[p+2]=94;od[p+3]=255;
+        }else if(diffOnly){
+          od[p]=18;od[p+1]=18;od[p+2]=22;od[p+3]=255;
+        }else{
+          var g=Math.round((d2[p]*0.3+d2[p+1]*0.59+d2[p+2]*0.11)*0.45+20);
+          od[p]=g;od[p+1]=g;od[p+2]=g;od[p+3]=255;
+        }
+      }
+      xo.putImageData(out,0,0);
+      var pct=((changed*100)/total).toFixed(2);
+      var sizeNote=(i1.naturalWidth!==i2.naturalWidth||i1.naturalHeight!==i2.naturalHeight)?
+        ' · size mismatch ('+i1.naturalWidth+'x'+i1.naturalHeight+' vs '+i2.naturalWidth+'x'+i2.naturalHeight+')':'';
+      lbdiffStat.textContent=pct+'% changed ('+changed.toLocaleString()+' / '+total.toLocaleString()+' px)'+sizeNote;
+      applyZoom();
+    }catch(e){
+      lbdiffStat.textContent='Pixel diff unavailable in this browser context';
+    }
+  }
+  i1.onload=done;i2.onload=done;i1.src=src1;i2.src=src2;
+}
+function renderFilmstrip(){
+  if(!lbstrip){return;}
+  while(lbstrip.firstChild){lbstrip.removeChild(lbstrip.firstChild);}
+  if(items.length<=1){lbstrip.hidden=true;return;}
+  lbstrip.hidden=false;
+  items.forEach(function(f,i){
+    var img=f.querySelector('img');if(!img){return;}
+    var btn=d.createElement('button');btn.type='button';btn.className='lb-thumb'+(i===idx?' on':'');
+    var ti=d.createElement('img');ti.src=img.src;ti.alt='';
+    var sp=d.createElement('span');sp.textContent=figShort(f);
+    btn.appendChild(ti);btn.appendChild(sp);
+    btn.addEventListener('click',function(){idx=i;if(mode!=='single'){mode='single';}show();});
+    lbstrip.appendChild(btn);
+  });
+}
 function show(){
   var f=items[idx];if(!f){return;}
   var img=f.querySelector('img');if(!img){return;}
-  lbimg.src=img.src;
-  var t=f.querySelector('.tag'),n=f.querySelector('.name');
-  lbcap.textContent=(t?t.textContent:'')+(n?' · '+n.textContent:'')+(items.length>1?'  ('+(idx+1)+'/'+items.length+')':'');
+  var pair=getPairFigs();
+  var p1=pair[0]&&pair[0].querySelector('img'),p2=pair[1]&&pair[1].querySelector('img');
+  lbstage.hidden=true;lbsbsWrap.hidden=true;lbovWrap.hidden=true;lbdiffWrap.hidden=true;
+  lbsubCurt.hidden=true;lbsubOnion.hidden=true;lbsubDiff.hidden=true;
+  if(mode==='sbs'&&p1&&p2){
+    lbsbsWrap.hidden=false;
+    lbsbs1.src=p1.src;lbsbs2.src=p2.src;
+    lbsbs1cap.textContent=figLabel(pair[0]);lbsbs2cap.textContent=figLabel(pair[1]);
+    lbside.textContent='Side by side';lbside.className='badge LIVE';
+    lbcap.textContent='Synced zoom & pan · '+figShort(pair[0])+' vs '+figShort(pair[1]);
+  }else if((mode==='curtain'||mode==='onion')&&p1&&p2){
+    lbovWrap.hidden=false;
+    lbovB.src=p1.src;lbovA.src=p2.src;
+    lbovLblB.textContent=figShort(pair[0]);lbovLblA.textContent=figShort(pair[1]);
+    if(mode==='curtain'){
+      lbsubCurt.hidden=false;lbovCurt.hidden=false;
+      lbovA.style.opacity='1';
+      var sp=lbovRange.value+'%';
+      lbovWrap.style.setProperty('--lbsplit',sp);
+      lbovA.style.clipPath='inset(0 0 0 '+sp+')';
+      lbcurtVal.textContent=sp;
+      lbside.textContent='Curtain';lbside.className='badge LIVE';
+      lbcap.textContent=figShort(pair[0])+' | '+figShort(pair[1]);
+    }else{
+      lbsubOnion.hidden=false;lbovCurt.hidden=true;
+      lbovA.style.clipPath='none';
+      lbovA.style.opacity=String(onionAlpha);
+      lbonionVal.textContent=Math.round(onionAlpha*100)+'%';
+      lbside.textContent='Onion';lbside.className='badge LIVE';
+      lbcap.textContent=figShort(pair[0])+' + '+figShort(pair[1])+' ('+Math.round(onionAlpha*100)+'%)';
+    }
+  }else if(mode==='diff'&&p1&&p2){
+    lbdiffWrap.hidden=false;lbsubDiff.hidden=false;
+    lbside.textContent='Pixel diff';lbside.className='badge FAIL';
+    lbcap.textContent=figShort(pair[0])+' vs '+figShort(pair[1]);
+    computeDiff(p1.src,p2.src);
+  }else{
+    mode='single';
+    lbstage.hidden=false;
+    lbimg.src=img.src;
+    var side=f.classList.contains('fb')?'Before':(f.classList.contains('fa')?'After':'Ticket');
+    lbside.textContent=side;lbside.className='badge '+(side==='After'?'PASS':'LIVE');
+    lbcap.textContent=figLabel(f)+(items.length>1?'  ('+(idx+1)+'/'+items.length+')':'');
+  }
+  all(lb,'[data-lbmode]').forEach(function(b){b.classList.toggle('on',b.getAttribute('data-lbmode')===mode);});
+  lbsub.hidden=lbsubCurt.hidden&&lbsubOnion.hidden&&lbsubDiff.hidden&&lbticketWrap.hidden;
+  applyZoom();
+  renderFilmstrip();
 }
-function openLb(img){
-  var scope=img.closest('.cmp')||img.closest('.card')||d.body;
-  items=all(scope,'figure').filter(function(f){return f.querySelector('img');});
-  idx=Math.max(0,items.indexOf(img.closest('figure')));
-  lb.classList.remove('full');lb.hidden=false;d.body.classList.add('lbopen');show();
+function openLb(img,preferredMode){
+  var cmp=img.closest('.cmp');
+  var card=img.closest('.card');
+  var scope=cmp||card||d.body;
+  var cmpFigs=cmp?all(cmp,'figure').filter(function(f){return f.querySelector('img');}):[];
+  pairB=cmpFigs.find(function(f){return f.classList.contains('fb');})||null;
+  pairA=cmpFigs.find(function(f){return f.classList.contains('fa');})||null;
+  // Filmstrip holds all images in the card (or ticket ref) so reviewer can hop viewports inside the inspector.
+  items=all(card||scope,'figure').filter(function(f){return f.querySelector('img');});
+  if(!items.length){items=cmpFigs;}
+  var curFig=img.closest('figure');
+  idx=Math.max(0,items.indexOf(curFig));
+  ticketOverrideFig=null;
+  if(lbticketSel){lbticketSel.value='';}
+  var multi=items.length>=2;
+  zoom=0;
+  var canCompare=!!(pairB&&pairA);
+  mode=preferredMode||(canCompare?'sbs':'single');
+  if(!canCompare&&mode!=='single'){mode='single';}
+  var sbsBtn=d.getElementById('lbsbs');if(sbsBtn){sbsBtn.hidden=!canCompare;}
+  all(lb,'[data-lb="prev"],[data-lb="next"],[data-lb="swap"]').forEach(function(x){x.hidden=!multi;});
+  all(lb,'[data-lbmode]').forEach(function(b){if(b.getAttribute('data-lbmode')!=='single'){b.disabled=!canCompare;}});
+  lb.hidden=false;d.body.classList.add('lbopen');
+  show();
 }
-function closeLb(){lb.hidden=true;lbimg.removeAttribute('src');d.body.classList.remove('lbopen');}
-function step(n){if(items.length){idx=(idx+n+items.length)%items.length;show();}}
+function closeLb(){
+  lb.hidden=true;lbimg.removeAttribute('src');lbsbs1.removeAttribute('src');lbsbs2.removeAttribute('src');
+  lbovB.removeAttribute('src');lbovA.removeAttribute('src');
+  zoom=0;mode='single';ticketOverrideFig=null;lb.classList.remove('full');lbimg.style.width='';d.body.classList.remove('lbopen');
+}
+function step(n){
+  if(!items.length){return;}
+  if(mode!=='single'){mode='single';}
+  idx=(idx+n+items.length)%items.length;
+  var f=items[idx],cmp=f.closest('.cmp');
+  if(cmp){
+    var cf=all(cmp,'figure').filter(function(x){return x.querySelector('img');});
+    pairB=cf.find(function(x){return x.classList.contains('fb');})||null;
+    pairA=cf.find(function(x){return x.classList.contains('fa');})||null;
+  }
+  show();
+}
+function swapBeforeAfter(){
+  if(pairB&&pairA){
+    var cur=items[idx];
+    var target=(cur===pairB)?pairA:pairB;
+    var ti=items.indexOf(target);
+    if(ti>=0){idx=ti;mode='single';show();return;}
+  }
+  step(1);
+}
+
+// Lightbox sliders & controls
+if(lbovRange){lbovRange.addEventListener('input',function(){
+  var sp=lbovRange.value+'%';lbovWrap.style.setProperty('--lbsplit',sp);
+  lbovA.style.clipPath='inset(0 0 0 '+sp+')';lbcurtVal.textContent=sp;
+});}
+if(lbonionRange){lbonionRange.addEventListener('input',function(){
+  onionAlpha=Number(lbonionRange.value)/100;lbovA.style.opacity=String(onionAlpha);
+  lbonionVal.textContent=lbonionRange.value+'%';
+});}
+if(lbthreshRange){lbthreshRange.addEventListener('input',function(){
+  diffThresh=Number(lbthreshRange.value);lbthreshVal.textContent=String(diffThresh);
+  if(mode==='diff'){show();}
+});}
+if(lbticketSel){lbticketSel.addEventListener('change',function(){
+  var v=lbticketSel.value;
+  var tw=v?d.querySelector('.shot-wrap[data-ticket-id="'+v+'"]'):null;
+  ticketOverrideFig=tw?tw.closest('figure'):null;
+  if(ticketOverrideFig&&mode==='single'){mode='sbs';}
+  all(lb,'[data-lbmode]').forEach(function(b){
+    if(b.getAttribute('data-lbmode')!=='single'){b.disabled=!(ticketOverrideFig||(pairB&&pairA));}
+  });
+  show();
+});}
+
+// Synced scroll in Side-by-side mode
+var syncLock=false;
+function syncScroll(src,dst){
+  if(syncLock){return;}
+  syncLock=true;dst.scrollLeft=src.scrollLeft;dst.scrollTop=src.scrollTop;
+  requestAnimationFrame(function(){syncLock=false;});
+}
+if(lbsbsP1&&lbsbsP2){
+  lbsbsP1.addEventListener('scroll',function(){syncScroll(lbsbsP1,lbsbsP2);},{passive:true});
+  lbsbsP2.addEventListener('scroll',function(){syncScroll(lbsbsP2,lbsbsP1);},{passive:true});
+}
+
+// Wheel zoom & Drag-to-pan in Lightbox
+if(lbbody){
+  lbbody.addEventListener('wheel',function(ev){
+    if(lb.hidden){return;}
+    if(!ev.ctrlKey&&!ev.metaKey&&Math.abs(ev.deltaY)<4){return;}
+    if(ev.ctrlKey||ev.metaKey||zoom>0){
+      ev.preventDefault();
+      var base=zoom||1;
+      var next=ev.deltaY<0?Math.min(6,base*1.18):Math.max(0.25,base/1.18);
+      zoom=(Math.abs(next-1)<0.05&&ev.deltaY>0&&base<=1)?0:next;
+      applyZoom();
+    }
+  },{passive:false});
+  var drag=null;
+  lbbody.addEventListener('mousedown',function(ev){
+    if(ev.button!==0||zoom===0){return;}
+    if(ev.target.tagName==='INPUT'||ev.target.tagName==='BUTTON'){return;}
+    var sc=ev.target.closest('.stage,.lb-sbs-pane,.lb-overlay,.lb-diff');
+    if(!sc){return;}
+    drag={sc:sc,x:ev.clientX,y:ev.clientY,sl:sc.scrollLeft,st:sc.scrollTop};
+    lb.classList.add('dragging');ev.preventDefault();
+  });
+  window.addEventListener('mousemove',function(ev){
+    if(drag){
+      drag.sc.scrollLeft=drag.sl-(ev.clientX-drag.x);
+      drag.sc.scrollTop=drag.st-(ev.clientY-drag.y);
+    }
+    if(xhairOn&&!lb.hidden&&lbxhair){
+      var r=lbbody.getBoundingClientRect();
+      var x=ev.clientX-r.left,y=ev.clientY-r.top;
+      lbxhH.style.top=y+'px';lbxhV.style.left=x+'px';
+      var t=ev.target;
+      var coord='X:'+Math.round(x)+' Y:'+Math.round(y);
+      if(t&&(t.tagName==='IMG'||t.tagName==='CANVAS')){
+        var ir=t.getBoundingClientRect();
+        var nw=t.naturalWidth||t.width||ir.width,nh=t.naturalHeight||t.height||ir.height;
+        var ix=Math.round((ev.clientX-ir.left)*(nw/Math.max(1,ir.width)));
+        var iy=Math.round((ev.clientY-ir.top)*(nh/Math.max(1,ir.height)));
+        coord='px ('+ix+', '+iy+')';
+      }
+      lbxhHud.textContent=coord;
+      lbxhHud.style.left=Math.min(r.width-130,x+12)+'px';
+      lbxhHud.style.top=Math.max(8,y-26)+'px';
+    }
+  });
+  window.addEventListener('mouseup',function(){if(drag){drag=null;lb.classList.remove('dragging');}});
+}
+
+// ---- Notes Toggle ----
+var notesToggle=d.getElementById('notes-toggle');
+function syncNotesBtn(){
+  if(!notesToggle){return;}
+  var ns=all(d,'details.notes');
+  var anyClosed=ns.some(function(x){return !x.open;});
+  notesToggle.textContent=anyClosed?'Expand all notes':'Collapse all notes';
+}
+syncNotesBtn();
+
+// ---- Global Click Delegation ----
+var kbdModal=d.getElementById('kbd-modal');
 d.addEventListener('click',function(ev){
   var t=ev.target;
-  if(t===lb||t.classList.contains('stage')){closeLb();return;}
-  if(t===lbimg){lb.classList.toggle('full');return;}
+  if(kbdModal&&!kbdModal.hidden&&(t===kbdModal||t.closest('[data-close-kbd]'))){kbdModal.hidden=true;return;}
+  if(t===lb||t===lbstage){closeLb();return;}
+  if(t===lbimg){zoom=zoom===0?1:0;applyZoom();return;}
   if(t.tagName==='IMG'&&t.classList.contains('zoom')){openLb(t);return;}
+
+  // Clickable figure path -> copy path; clickable tag -> inspect image
+  var figName=t.closest('figcaption.name');
+  if(figName){var fig=figName.closest('figure');copyText(figPath(fig)||figName.textContent.trim(),'Copied path');return;}
+  var figTag=t.closest('figcaption.tag');
+  if(figTag){var fi=figTag.closest('figure'),im=fi&&fi.querySelector('img');if(im){openLb(im);return;}}
+
+  // Clickable shot/ticket inline cross-references
+  var openShot=t.closest('[data-open-shot]');
+  if(openShot){
+    var sid=openShot.getAttribute('data-open-shot');
+    var sw=d.querySelector('.shot-wrap[data-shot-id="'+sid+'"]');
+    var fig=sw&&sw.closest('figure');
+    if(fig){
+      var src=fig.closest('.src'),srcs=fig.closest('.srcs'),vp=fig.closest('.vp');
+      if(src&&srcs){
+        var sn=src.getAttribute('data-s');
+        all(srcs,'.stabs .tab').forEach(function(x){x.classList.toggle('on',x.getAttribute('data-s')===sn);});
+        kids(srcs,'src').forEach(function(x){x.classList.toggle('on',x===src);});
+      }
+      if(vp&&src){
+        var wn=vp.getAttribute('data-w');
+        all(src,'.wtabs .tab').forEach(function(x){x.classList.toggle('on',x.getAttribute('data-w')===wn);});
+        kids(src,'vp').forEach(function(x){x.classList.toggle('on',x===vp);});
+      }
+      var im=fig.querySelector('img');if(im){openLb(im);return;}
+    }
+  }
+  var openTicket=t.closest('[data-open-ticket]');
+  if(openTicket){
+    var tid=openTicket.getAttribute('data-open-ticket');
+    var tw=d.querySelector('.shot-wrap[data-ticket-id="'+tid+'"]');
+    var tim=tw&&tw.querySelector('img');
+    if(tim){openLb(tim,'single');return;}
+  }
+
+  // Clickable row jump (inline xref, xref chip, or checklist table row)
+  var jumpEl=t.closest('[data-jump-row]');
+  if(jumpEl){
+    ev.preventDefault();
+    jumpToRow(jumpEl.getAttribute('data-jump-row'));
+    return;
+  }
+
+  // Copy row permalink
+  var copyLink=t.closest('[data-copy-link]');
+  if(copyLink){
+    var h=copyLink.getAttribute('data-copy-link');
+    try{history.replaceState(null,'',h);}catch(e){}
+    copyText(location.href,'Copied row link');
+    return;
+  }
+
   var a=t.closest('a[href^="#"]');
   if(a){
     var tgt=d.getElementById(a.getAttribute('href').slice(1));
     if(tgt){
-      if(tgt.hidden){setFilter('all');}
+      if(tgt.hidden){activeFilter='all';searchQuery='';if(searchInput){searchInput.value='';}applyFilters();}
       if(tgt.tagName==='DETAILS'){tgt.open=true;}
     }
     return;
   }
+
   var b=t.closest('button');if(!b){return;}
+  if(b.id==='btt'){window.scrollTo({top:0,behavior:'smooth'});return;}
+  if(b.id==='theme-toggle'){
+    var dark=d.documentElement.getAttribute('data-theme')==='dark';
+    if(dark){d.documentElement.removeAttribute('data-theme');}else{d.documentElement.setAttribute('data-theme','dark');}
+    try{localStorage.setItem(themeKey,dark?'light':'dark');}catch(e){}
+    syncThemeBtn();return;
+  }
+  if(b.id==='kbd-btn'&&kbdModal){kbdModal.hidden=false;return;}
+  if(b.id==='export-review'){exportReview();return;}
+  if(b.hasAttribute('data-open-tickets')){
+    var tf=allTicketFigs()[0],ti=tf&&tf.querySelector('img');
+    if(ti){openLb(ti,'single');}return;
+  }
+  if(b.hasAttribute('data-triage')){
+    toggleTriage(b.getAttribute('data-row'),b.getAttribute('data-triage'));return;
+  }
+  if(b.hasAttribute('data-reset-filter')){activeFilter='all';searchQuery='';if(searchInput){searchInput.value='';}applyFilters();return;}
+  if(b.hasAttribute('data-imgmode')){
+    var fm=b.getAttribute('data-imgmode')==='full';
+    d.body.classList.toggle('img-full',fm);
+    all(d,'[data-imgmode]').forEach(function(x){x.classList.toggle('on',x===b);});
+    return;
+  }
+  if(b.hasAttribute('data-global-vp')){
+    var gv=b.getAttribute('data-global-vp');
+    all(d,'[data-global-vp]').forEach(function(x){x.classList.toggle('on',x===b);});
+    all(d,'.src').forEach(function(src){
+      var has=gv==='all'||!!src.querySelector('.vp[data-w="'+gv+'"]');
+      if(!has){return;}
+      all(src,'.wtabs .tab').forEach(function(x){x.classList.toggle('on',x.getAttribute('data-w')===gv);});
+      src.classList.toggle('allw',gv==='all');
+      kids(src,'vp').forEach(function(x){x.classList.toggle('on',gv==='all'||x.getAttribute('data-w')===gv);});
+    });
+    return;
+  }
+  if(b.hasAttribute('data-global-mode')){
+    var gm=b.getAttribute('data-global-mode');
+    all(d,'[data-global-mode]').forEach(function(x){x.classList.toggle('on',x===b);});
+    all(d,'.cmp').forEach(function(cmp){
+      if(gm==='curtain'&&!cmp.querySelector('.curtain-ui')){return;}
+      cmp.setAttribute('data-mode',gm);
+      all(cmp,'.mode[data-mode]').forEach(function(x){x.classList.toggle('on',x.getAttribute('data-mode')===gm);});
+      now(cmp);
+    });
+    return;
+  }
+  if(b.hasAttribute('data-notes')){
+    var ns=all(d,'details.notes');
+    var openNext=ns.some(function(x){return !x.open;});
+    ns.forEach(function(x){x.open=openNext;});
+    syncNotesBtn();return;
+  }
+  if(b.hasAttribute('data-preview')){
+    var cmp=b.closest('.cmp'),im=cmp&&(cmp.querySelector('figure.on img')||cmp.querySelector('figure img'));
+    if(im){openLb(im,'sbs');}return;
+  }
   if(b.hasAttribute('data-filter')){setFilter(b.getAttribute('data-filter'));return;}
+  if(b.hasAttribute('data-lbmode')){setLbMode(b.getAttribute('data-lbmode'));return;}
   if(b.hasAttribute('data-lb')){
     var c=b.getAttribute('data-lb');
-    if(c==='close'){closeLb();}else if(c==='next'){step(1);}else if(c==='prev'){step(-1);}
-    else if(c==='swap'){step(1);}else if(c==='fit'){lb.classList.toggle('full');}
+    if(c==='close'){closeLb();}
+    else if(c==='next'){step(1);}
+    else if(c==='prev'){step(-1);}
+    else if(c==='swap'){swapBeforeAfter();}
+    else if(c==='sbs'){setLbMode(mode==='sbs'?'single':'sbs');}
+    else if(c==='fit'){zoom=zoom===0?1:(zoom===1?2:0);applyZoom();}
+    else if(c==='zin'){zoom=Math.min(6,(zoom||1)*1.25);applyZoom();}
+    else if(c==='zout'){zoom=Math.max(0.25,(zoom||1)/1.25);applyZoom();}
+    else if(c==='pix'){lb.classList.toggle('pixelated');if(lbpixBtn){lbpixBtn.classList.toggle('on',lb.classList.contains('pixelated'));}}
+    else if(c==='xhair'){xhairOn=!xhairOn;if(lbxhair){lbxhair.hidden=!xhairOn;}if(lbxhBtn){lbxhBtn.classList.toggle('on',xhairOn);}}
+    else if(c==='matte'){matteIdx=(matteIdx+1)%mattes.length;lb.setAttribute('data-matte',mattes[matteIdx]);if(lbmatteBtn){lbmatteBtn.textContent='BG: '+mattes[matteIdx];}}
+    else if(c==='curt50'){lbovRange.value='50';lbovRange.dispatchEvent(new Event('input'));}
+    else if(c==='diffonly'){diffOnly=!diffOnly;if(lbdiffOnlyBtn){lbdiffOnlyBtn.classList.toggle('on',diffOnly);}if(mode==='diff'){show();}}
     return;
   }
   if(b.hasAttribute('data-s')&&b.classList.contains('tab')){
@@ -967,34 +2130,147 @@ d.addEventListener('click',function(ev){
     }else{
       cmp.setAttribute('data-mode',m);
     }
-    all(cmp,'.mode').forEach(function(x){x.classList.toggle('on',x.getAttribute('data-mode')===cmp.getAttribute('data-mode'));});
+    all(cmp,'.mode[data-mode]').forEach(function(x){x.classList.toggle('on',x.getAttribute('data-mode')===cmp.getAttribute('data-mode'));});
     now(cmp);
   }
 });
+
+d.addEventListener('toggle',function(ev){if(ev.target&&ev.target.classList&&ev.target.classList.contains('notes')){syncNotesBtn();}},true);
+
+// ---- Keyboard Shortcuts ----
 d.addEventListener('keydown',function(ev){
-  if(lb.hidden){return;}
   var k=ev.key;
-  if(k==='Escape'){closeLb();}
-  else if(k==='ArrowRight'){step(1);ev.preventDefault();}
-  else if(k==='ArrowLeft'){step(-1);ev.preventDefault();}
-  else if(k===' '||k==='b'||k==='B'){step(1);ev.preventDefault();}
+  if(kbdModal&&!kbdModal.hidden){if(k==='Escape'||k==='?'){kbdModal.hidden=true;}return;}
+  if(!lb.hidden){
+    if(k==='Escape'){closeLb();}
+    else if(k==='ArrowRight'){step(1);ev.preventDefault();}
+    else if(k==='ArrowLeft'){step(-1);ev.preventDefault();}
+    else if(k===' '||k==='b'||k==='B'){swapBeforeAfter();ev.preventDefault();}
+    else if(k==='1'||k==='s'||k==='S'){setLbMode('sbs');ev.preventDefault();}
+    else if(k==='2'||k==='c'||k==='C'){setLbMode('curtain');ev.preventDefault();}
+    else if(k==='3'||k==='o'||k==='O'){setLbMode('onion');ev.preventDefault();}
+    else if(k==='4'||k==='d'||k==='D'){setLbMode('diff');ev.preventDefault();}
+    else if(k==='5'){setLbMode('single');ev.preventDefault();}
+    else if(k==='x'||k==='X'){xhairOn=!xhairOn;if(lbxhair){lbxhair.hidden=!xhairOn;}if(lbxhBtn){lbxhBtn.classList.toggle('on',xhairOn);}}
+    else if(k==='p'||k==='P'){lb.classList.toggle('pixelated');if(lbpixBtn){lbpixBtn.classList.toggle('on',lb.classList.contains('pixelated'));}}
+    else if(k==='m'||k==='M'){matteIdx=(matteIdx+1)%mattes.length;lb.setAttribute('data-matte',mattes[matteIdx]);if(lbmatteBtn){lbmatteBtn.textContent='BG: '+mattes[matteIdx];}}
+    else if(k==='+'||k==='='){zoom=Math.min(6,(zoom||1)*1.25);applyZoom();ev.preventDefault();}
+    else if(k==='-'){zoom=Math.max(0.25,(zoom||1)/1.25);applyZoom();ev.preventDefault();}
+    else if(k==='0'){zoom=0;applyZoom();ev.preventDefault();}
+    return;
+  }
+  var tag=(ev.target&&ev.target.tagName)||'';
+  if(tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT'){return;}
+  if(k==='/'&&searchInput){ev.preventDefault();searchInput.focus();return;}
+  if(k==='?'&&kbdModal){ev.preventDefault();kbdModal.hidden=false;return;}
+  if(k==='j'||k==='k'){
+    var vis=all(d,'section.card.row').filter(function(c){return !c.hidden;});
+    if(!vis.length){return;}
+    var ci=focusedCard?vis.indexOf(focusedCard):-1;
+    var ni=k==='j'?Math.min(vis.length-1,ci+1):Math.max(0,ci<=0?0:ci-1);
+    setFocusedCard(vis[ni]);vis[ni].scrollIntoView({behavior:'smooth',block:'start'});
+    ev.preventDefault();return;
+  }
+  if((k==='Enter'||k==='o')&&focusedCard){
+    var im=focusedCard.querySelector('.src.on .vp.on figure.on img')||focusedCard.querySelector('img.zoom');
+    if(im){ev.preventDefault();openLb(im,'sbs');}
+  }
 });
+
+// ---- Scroll-spy & Back-to-top ----
+if('IntersectionObserver' in window){
+  var obs=new IntersectionObserver(function(entries){
+    entries.forEach(function(e){
+      if(e.isIntersecting){
+        all(d,'.navitem.active').forEach(function(x){x.classList.remove('active');});
+        var a=d.querySelector('.navitem[href="#'+e.target.id+'"]');
+        if(a){a.classList.add('active');}
+      }
+    });
+  },{rootMargin:'-10% 0px -75% 0px',threshold:0});
+  all(d,'section.card.row').forEach(function(c){obs.observe(c);});
+}
+var btt=d.getElementById('btt');
+if(btt){window.addEventListener('scroll',function(){btt.hidden=window.scrollY<450;},{passive:true});}
 function hash(){
   var id=location.hash.slice(1),t=id&&d.getElementById(id);
-  if(t){if(t.hidden){setFilter('all');}if(t.tagName==='DETAILS'){t.open=true;}t.scrollIntoView();}
+  if(t){
+    if(t.hidden){activeFilter='all';searchQuery='';if(searchInput){searchInput.value='';}applyFilters();}
+    if(t.tagName==='DETAILS'){t.open=true;}
+    t.scrollIntoView();
+  }
 }
 window.addEventListener('hashchange',hash);hash();
 })();
 """
 
-LIGHTBOX = ('<div id="lb" class="lb" hidden role="dialog" aria-modal="true" aria-label="Image viewer">'
-            '<div class="lbbar"><span id="lbcap" class="lbcap"></span><span class="lbbtns">'
-            '<button type="button" data-lb="prev">‹ Prev</button>'
-            '<button type="button" data-lb="swap">Before↔After</button>'
-            '<button type="button" data-lb="next">Next ›</button>'
-            '<button type="button" data-lb="fit">Fit / 100%</button>'
-            '<button type="button" data-lb="close">Close ✕ (Esc)</button></span></div>'
-            '<div class="stage"><img id="lbimg" alt=""></div></div>')
+LIGHTBOX = (
+    '<div id="lb" class="lb" hidden data-matte="dark" role="dialog" aria-modal="true" aria-label="Visual diff inspector">'
+    '<div class="lbbar">'
+    '<span class="lbmeta"><span id="lbside" class="badge"></span><span id="lbcap" class="lbcap"></span></span>'
+    '<div class="lbmodes" role="group" aria-label="Comparison mode">'
+    '<button type="button" data-lbmode="sbs" data-lb="sbs" id="lbsbs" title="Side by side synced zoom &amp; pan (1)">Side by side</button>'
+    '<button type="button" data-lbmode="curtain" title="Draggable split curtain (2)">Curtain</button>'
+    '<button type="button" data-lbmode="onion" title="Onion-skin opacity blend (3)">Onion</button>'
+    '<button type="button" data-lbmode="diff" title="Pixel-by-pixel diff heatmap (4)">Pixel diff</button>'
+    '<button type="button" data-lbmode="single" title="Single image + blink swap (5)">Single</button>'
+    '</div>'
+    '<span class="lbbtns">'
+    '<button type="button" data-lb="zout" title="Zoom out (-)">−</button>'
+    '<button type="button" data-lb="fit" id="lbfit" title="Cycle Fit / 100% / 200% (0)">Fit</button>'
+    '<button type="button" data-lb="zin" title="Zoom in (+)">+</button>'
+    '<button type="button" data-lb="pix" id="lbpixbtn" title="Crisp pixel rendering (P)">1:1 px</button>'
+    '<button type="button" data-lb="xhair" id="lbxhbtn" title="Alignment crosshair &amp; pixel coordinates (X)">Crosshair</button>'
+    '<button type="button" data-lb="matte" id="lbmattebtn" title="Cycle backdrop matte (M)">BG: dark</button>'
+    '<button type="button" data-lb="prev" title="Previous image (←)">‹ Prev</button>'
+    '<button type="button" data-lb="swap" title="Blink swap Before↔After (Space / B)">Before↔After</button>'
+    '<button type="button" data-lb="next" title="Next image (→)">Next ›</button>'
+    '<button type="button" data-lb="close" title="Close (Esc)">Close ✕ (Esc)</button>'
+    '</span></div>'
+    '<div class="lbsub" id="lbsub" hidden>'
+    '<span id="lbsub-curt" hidden><span class="lbstat">Split: <span id="lbcurtval">50%</span></span> '
+    '<button type="button" data-lb="curt50">Reset 50%</button></span>'
+    '<span id="lbsub-onion" hidden><label>After opacity <input type="range" id="lbonionrange" min="0" max="100" value="50"> '
+    '<span id="lbonionval">50%</span></label></span>'
+    '<span id="lbsub-diff" hidden><span class="lbstat" id="lbdiffstat">Computing…</span> '
+    '<label>Threshold <input type="range" id="lbthreshrange" min="0" max="64" value="16"> <span id="lbthreshval">16</span></label> '
+    '<button type="button" data-lb="diffonly" id="lbdiffonly">Diff only</button></span>'
+    '<span id="lbticketwrap" hidden><label>Ticket ref <select id="lbticketsel" aria-label="Compare against ticket image"></select></label></span>'
+    '</div>'
+    '<div class="lb-body" id="lbbody">'
+    '<div class="stage" id="lbstage"><img id="lbimg" alt=""></div>'
+    '<div class="lb-sbs" id="lbsbswrap" hidden>'
+    '<div class="lb-sbs-pane" id="lbsbsp1"><div class="lb-sbs-head"><span id="lbsbs1cap"></span></div><img id="lbsbs1" alt=""></div>'
+    '<div class="lb-sbs-pane" id="lbsbsp2"><div class="lb-sbs-head"><span id="lbsbs2cap"></span></div><img id="lbsbs2" alt=""></div>'
+    '</div>'
+    '<div class="lb-overlay" id="lbovwrap" hidden style="--lbsplit:50%">'
+    '<div class="lb-ov-frame"><span class="lb-ov-badge b" id="lbovlblb"></span><span class="lb-ov-badge a" id="lbovlbla"></span>'
+    '<img id="lbovb" alt=""><img id="lbova" class="lb-ov-top" alt="">'
+    '<div class="lb-ov-curtain" id="lbovcurt"><div class="lb-ov-line"><span>⇔</span></div>'
+    '<input type="range" id="lbovrange" class="lb-ov-range" min="0" max="100" value="50" aria-label="Curtain split position"></div>'
+    '</div></div>'
+    '<div class="lb-diff" id="lbdiffwrap" hidden><canvas id="lbdiffcanvas"></canvas></div>'
+    '<div class="lb-xhair" id="lbxhair" hidden><div class="lb-xh-h" id="lbxhh"></div><div class="lb-xh-v" id="lbxhv"></div>'
+    '<div class="lb-xh-hud" id="lbxhhud"></div></div>'
+    '</div>'
+    '<div class="lb-strip" id="lbstrip" hidden></div>'
+    '<div class="lbfoot">1 Side-by-side · 2 Curtain · 3 Onion · 4 Pixel diff · 5 Single · Space/B Swap · X Crosshair · P 1:1 px · M Matte · Ctrl+Wheel/+/- Zoom · Drag Pan · Esc Close</div>'
+    '</div>'
+    '<div id="kbd-modal" class="modal-bg" hidden role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">'
+    '<div class="modal"><div class="modal-head"><h3>Keyboard shortcuts</h3>'
+    '<button type="button" class="act-btn" data-close-kbd="1">Close ✕</button></div>'
+    '<div class="kbd-grid">'
+    '<kbd>/</kbd><span>Focus row filter search</span>'
+    '<kbd>J</kbd> / <kbd>K</kbd><span>Next / previous visible row</span>'
+    '<kbd>Enter</kbd> / <kbd>O</kbd><span>Open visual diff inspector on focused row</span>'
+    '<kbd>1</kbd>–<kbd>5</kbd><span>Inspector mode: Side-by-side, Curtain, Onion, Pixel diff, Single</span>'
+    '<kbd>Space</kbd> / <kbd>B</kbd><span>Blink swap Before ↔ After</span>'
+    '<kbd>X</kbd> / <kbd>P</kbd> / <kbd>M</kbd><span>Toggle Crosshair ruler / 1:1 crisp pixels / Matte background</span>'
+    '<kbd>+</kbd> / <kbd>−</kbd> / <kbd>0</kbd><span>Zoom in / out / Fit (or Ctrl+Wheel, drag to pan)</span>'
+    '<kbd>Esc</kbd><span>Close inspector or dialog</span>'
+    '</div></div></div>'
+    '<div id="toast" class="toast" hidden role="status" aria-live="polite"></div>'
+)
 
 
 def count_line(counts, md=None):
@@ -1021,11 +2297,13 @@ def mock_line(later, reported):
     return line
 
 
-def row_table(rows):
+def row_table(rows, ref_ctx=None):
     out = ["<table>"]
     for r in rows:
         cls = STATUS_CLASS.get(r["status"], "NV")
-        out.append(f'<tr><td class="s {cls}">{html.escape(r["status"])}</td><td>{html.escape(r["text"])}</td></tr>')
+        rid = ref_ctx.row_id_by_num.get(r["num"]) if (ref_ctx and r.get("num") is not None) else None
+        tr_attr = f' class="tbl-jump" data-jump-row="{rid}" title="Jump to Row {r["num"]}"' if rid else ""
+        out.append(f'<tr{tr_attr}><td class="s {cls}">{html.escape(r["status"])}</td><td>{html.escape(r["text"])}</td></tr>')
     out.append("</table>")
     return out
 
@@ -1045,8 +2323,9 @@ def render(key, before, after, rows, counts, report_text, run_dir, baseline=(), 
     """The page. Returns (html, framingMismatch stems).
 
     Row mode (baseline or mock shots exist): one card per checklist row with viewport tabs, Mocked
-    data and Live data views, Side-by-side or Flip, and a lightbox. Otherwise (older runs) the row
-    cards hold notes only and the ticket images pair with the verified screenshots.
+    data and Live data views, Side-by-side, Curtain or Flip, and a Visual Diff Studio inspector.
+    Otherwise (older runs) the row cards hold notes only and the ticket images pair with the
+    verified screenshots.
     """
     esc = html.escape
     summary = summary or {}
@@ -1074,6 +2353,27 @@ def render(key, before, after, rows, counts, report_text, run_dir, baseline=(), 
     for m in models:
         m["cats"] = model_cats(m, bool(mock.get(m["num"])))
 
+    # Build cross-reference index before rendering any cards so all shots, tickets and rows resolve everywhere.
+    ref_ctx = RefIndex({m["num"]: m["id"] for m in models if m["num"] is not None})
+    for p in before:
+        ref_ctx.register_ticket(p, rel(p, run_dir), image_size(p))
+    all_vps = set()
+    for grp in (live, mock):
+        for entries in grp.values():
+            for stem, b, a in entries:
+                sk = stem_key(stem)
+                if sk[2] and sk[3]:
+                    all_vps.add((sk[2], sk[3]))
+                if b:
+                    ref_ctx.register_shot(b, rel(b, run_dir))
+                if a:
+                    ref_ctx.register_shot(a, rel(a, run_dir))
+    for _, b, a in unmatched:
+        if b:
+            ref_ctx.register_shot(b, rel(b, run_dir))
+        if a:
+            ref_ctx.register_shot(a, rel(a, run_dir))
+
     pills = [("all", "All", len(models)),
              ("verified", "Verified", sum("verified" in m["cats"].split() for m in models)),
              ("mocked", "Mocked data", sum("mocked" in m["cats"].split() for m in models)),
@@ -1096,27 +2396,100 @@ def render(key, before, after, rows, counts, report_text, run_dir, baseline=(), 
         links.append('<a href="#other-files">Other files</a>')
     if report_text:
         links.append('<a href="#verify-report">verify-report.md</a>')
-    side = (f'<aside class="side"><h1>{esc(key)}</h1>'
-            f'<div class="pills">{pill_html}</div>'
-            f'<nav><ul class="nav">{"".join(nav_item(m) for m in models)}</ul>'
-            f'<div class="sections">{"".join(links)}</div></nav></aside>') if models or links else (
-        f'<aside class="side"><h1>{esc(key)}</h1><div class="sections">{"".join(links)}</div></aside>')
+    side_links = f'<div class="sections">{"".join(links)}</div>' if links else ""
+    if models:
+        side = (f'<aside class="side"><div class="side-top"><div class="side-head"><h1>{esc(key)}</h1>'
+                f'<button type="button" class="act-btn" id="theme-toggle" title="Toggle light/dark theme">☾ Dark</button></div>'
+                f'<div class="side-search"><input type="search" id="row-search" placeholder="Filter rows… (/)" aria-label="Filter rows"></div>'
+                f'<div class="pills">{pill_html}</div></div>'
+                f'<nav class="side-nav"><ul class="nav">{"".join(nav_item(m) for m in models)}</ul></nav>'
+                f'{side_links}</aside>')
+    else:
+        side = (f'<aside class="side"><div class="side-top"><div class="side-head"><h1>{esc(key)}</h1>'
+                f'<button type="button" class="act-btn" id="theme-toggle" title="Toggle light/dark theme">☾ Dark</button></div>'
+                f'</div>{side_links}</aside>')
 
-    head = (f'<header><h1>{esc(key)}: evidence</h1><div class="meta">{meta}</div>'
-            + (f'<p class="sum">{count_line(counts, md)}</p>' if rows else "") + '</header>')
+    # Global viewport switcher when multiple viewports exist across rows.
+    vp_group = ""
+    if len(all_vps) > 1:
+        vp_btns = "".join(
+            f'<button type="button" class="tbtn" data-global-vp="{w}x{h}">{w}x{h}</button>'
+            for w, h in sorted(all_vps, key=lambda x: (-x[0], -x[1]))
+        )
+        vp_group = (f'<div class="tgroup" role="group" aria-label="Sync all viewports">'
+                    f'<span class="tgroup-lbl">Width</span>{vp_btns}'
+                    f'<button type="button" class="tbtn" data-global-vp="all">All</button></div>')
+
+    cmp_group = (
+        '<div class="tgroup" role="group" aria-label="Compare mode for all rows">'
+        '<span class="tgroup-lbl">Compare</span>'
+        '<button type="button" class="tbtn on" data-global-mode="side">Side</button>'
+        '<button type="button" class="tbtn" data-global-mode="curtain">Curtain</button>'
+        '<button type="button" class="tbtn" data-global-mode="flip">Flip</button>'
+        '</div>'
+    ) if row_mode else ""
+
+    ticket_btn = (f'<button type="button" class="tbtn-out accent" data-open-tickets="1">'
+                  f'Ticket images ({len(before)})</button>') if (before and row_mode) else ""
+
+    review_btns = (
+        '<span class="meta" id="rev-stat"></span>'
+        '<button type="button" class="tbtn-out" id="export-review" title="Copy Markdown review summary">Export review</button>'
+    ) if models else ""
+
+    toolbar = (
+        '<div class="toolbar">'
+        + vp_group + cmp_group
+        + '<div class="tgroup" role="group" aria-label="Image height">'
+        '<button type="button" class="tbtn on" data-imgmode="compact">Compact</button>'
+        '<button type="button" class="tbtn" data-imgmode="full">Full height</button>'
+        '</div>'
+        '<button type="button" class="tbtn-out" data-notes="toggle" id="notes-toggle">Expand all notes</button>'
+        + ticket_btn + review_btns
+        + '<button type="button" class="tbtn-out" id="kbd-btn" title="Keyboard shortcuts (?)">?</button>'
+        '<span class="fstat" id="filter-status" hidden><span id="filter-count"></span>'
+        '<button type="button" class="tbtn-link" data-reset-filter="1">Reset</button></span>'
+        '</div>'
+    ) if (models or before or after) else ""
+
+    # Clickable KPI filter strip
+    kpis = ""
+    if rows:
+        n_verified = counts["pass"] + md["passMockData"]
+        n_mocked = sum("mocked" in m["cats"].split() for m in models)
+        n_failed = counts["fail"] + md["failMockData"]
+        n_nv = counts["notVerified"]
+        kpi_items = [
+            f'<button type="button" class="kpi" data-filter="verified"><span class="dot dot-pass"></span><strong>{n_verified}</strong> Verified</button>',
+        ]
+        if n_mocked:
+            kpi_items.append(f'<button type="button" class="kpi" data-filter="mocked"><span class="dot dot-md"></span><strong>{n_mocked}</strong> Mocked</button>')
+        if n_failed:
+            kpi_items.append(f'<button type="button" class="kpi" data-filter="issues"><span class="dot dot-fail"></span><strong>{n_failed}</strong> Failed</button>')
+        if n_nv:
+            kpi_items.append(f'<button type="button" class="kpi" data-filter="issues"><span class="dot dot-nv"></span><strong>{n_nv}</strong> Not verified</button>')
+        kpis = f'<div class="kpis">{"".join(kpi_items)}</div>'
+
+    prog = progress_bar(counts, md) if rows else ""
+    head = (f'<header><div class="head-top"><div><h1>{esc(key)}: evidence</h1><div class="meta">{meta}</div></div></div>'
+            + (f'<div class="sum-row"><p class="sum">{count_line(counts, md)}</p></div>{prog}{kpis}' if rows else "")
+            + toolbar + '</header>')
     main = []
     if summary.get("disagree"):
         main.append(disagree_line(summary["reported"], counts, md))
     if row_mode:
         main.append("<h2>Before vs. After</h2>")
-        for m in models:
-            main.append(row_card(m, live.get(m["num"], []), mock.get(m["num"], []), run_dir, images, mismatch))
+        cards_html = [row_card(m, live.get(m["num"], []), mock.get(m["num"], []), run_dir, images, mismatch, ref_ctx=ref_ctx)
+                      for m in models]
+        for m, ch in zip(models, cards_html):
+            main.append(ch.replace(f"{{XREFS_PLACEHOLDER_{m['id']}}}", row_xrefs_bar(m["num"], ref_ctx)))
         if not models:
             main.append('<p class="meta">No checklist rows or row-named screenshots were found.</p>')
-        main.append(build_unmatched_mock(unmatched, run_dir, images, mismatch))
+        main.append(build_unmatched_mock(unmatched, run_dir, images, mismatch, ref_ctx=ref_ctx))
     else:
-        for m in models:
-            main.append(row_card(m, [], [], run_dir, images, mismatch, legacy=True))
+        cards_html = [row_card(m, [], [], run_dir, images, mismatch, legacy=True, ref_ctx=ref_ctx) for m in models]
+        for m, ch in zip(models, cards_html):
+            main.append(ch.replace(f"{{XREFS_PLACEHOLDER_{m['id']}}}", row_xrefs_bar(m["num"], ref_ctx)))
         main.append("<h2>Screenshots</h2>")
         if before or after:
             main += build_cards(before, after, run_dir)
@@ -1127,14 +2500,14 @@ def render(key, before, after, rows, counts, report_text, run_dir, baseline=(), 
 
     tables = []
     if rows:
-        tables += row_table(rows)
+        tables += row_table(rows, ref_ctx=ref_ctx)
     for later in summary.get("laterPasses", []):
         tables.append(f'<h3>{esc(later["heading"])}</h3>')
         if later["mock"]:
             tables.append(f'<p>{mock_line(later, summary.get("reported"))}</p>')
         if later["rows"]:
             tables.append(f"<p>{count_line(later)}</p>")
-            tables += row_table(later["rows"])
+            tables += row_table(later["rows"], ref_ctx=ref_ctx)
         else:
             tables.append('<p class="meta">No checklist rows in this pass.</p>')
     if tables:
@@ -1142,7 +2515,7 @@ def render(key, before, after, rows, counts, report_text, run_dir, baseline=(), 
                     + "".join(tables) + "</details>")
     if before and row_mode:
         main.append(f'<details id="ticket-ref"><summary>Ticket Reference ({len(before)} images)</summary>'
-                    + "".join(build_ticket_cards(before, run_dir)) + "</details>")
+                    + "".join(build_ticket_cards(before, run_dir, ref_ctx=ref_ctx)) + "</details>")
     if other:
         shown = "".join(f"<li>{esc(o)}</li>" for o in other[:OTHER_LIMIT])
         more = f"<li>and {len(other) - OTHER_LIMIT} more</li>" if len(other) > OTHER_LIMIT else ""
@@ -1155,6 +2528,7 @@ def render(key, before, after, rows, counts, report_text, run_dir, baseline=(), 
             f'<meta http-equiv="Content-Security-Policy" content="{CSP}">'
             f'<title>{esc(key)} evidence</title><style>{STYLE}</style></head><body>'
             f'<div class="layout">{side}<div class="content">{head}<main>{"".join(main)}</main></div></div>'
+            f'<button type="button" id="btt" class="btt" hidden aria-label="Back to top">↑ Top</button>'
             f'{LIGHTBOX}<script>{SCRIPT}</script></body></html>')
     return page, mismatch
 

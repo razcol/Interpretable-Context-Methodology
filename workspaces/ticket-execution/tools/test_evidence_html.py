@@ -1165,3 +1165,138 @@ class MockedDataStatus(unittest.TestCase):
             later = evidence_html.report_summary(p)["laterPasses"][0]
         self.assertEqual(counts, {"pass": 1, "fail": 0, "notVerified": 2})
         self.assertEqual((later["pass"], later["fail"]), (1, 1))
+
+
+class UiUxImprovements(unittest.TestCase):
+    def render_run(self, **kw):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = make_run(tmp, **kw)
+            code, out = run_main([str(run)])
+            self.assertEqual(code, 0)
+            return out, Path(out["html"]).read_text()
+
+    def test_verification_notes_collapsed_by_default(self):
+        _, text = self.render_run(
+            report=REPORT,
+            baseline=[("row1__1440x900.png", png(1440, 900, b"b1"))],
+            after=[("row1__1440x900.png", png(1440, 900, b"a1"))],
+        )
+        self.assertIn('<details class="notes">', text)
+        self.assertNotIn('<details class="notes" open>', text)
+        self.assertIn('data-notes="toggle"', text)
+
+    def test_structured_evidence_splits_tags_and_escapes_html(self):
+        dense = (
+            "`shots/row1__1440x900.png` (annotations applied: true), `measure.js` `overflowPx: 0`. "
+            "At 1440, differs from baseline `03b-baseline/shots/row1__1440x900.png`: `<script>x</script>` dimmed. "
+            "Ticket image `image-20261210-115733.png` compared; missing CMS data for 4 trims."
+        )
+        report = "# ABC-1 verify\n\n" + HEADER + f"| 1 | Cards align | screenshot 1440 | PASS | {dense} |\n"
+        _, text = self.render_run(
+            report=report,
+            baseline=[("row1__1440x900.png", png(1440, 900, b"b1"))],
+            after=[("row1__1440x900.png", png(1440, 900, b"a1"))],
+        )
+        c1 = card(text, 1)
+        self.assertIn('<ul class="ev-list">', c1)
+        self.assertIn('<span class="ev-tag ev-tag-shots">Shots</span>', c1)
+        self.assertIn('<span class="ev-tag ev-tag-baseline">Baseline</span>', c1)
+        self.assertIn('<span class="ev-tag ev-tag-ticket">Ticket</span>', c1)
+        self.assertIn('<span class="ev-tag ev-tag-caveat">Caveat</span>', c1)
+        self.assertIn('<code class="ev-code">shots/row1__1440x900.png</code>', c1)
+        self.assertIn('<code class="ev-code">&lt;script&gt;x&lt;/script&gt;</code>', c1)
+        self.assertNotIn("<script>x</script>", c1)
+        self.assertIn('<span class="notes-meta">4 points</span>', c1)
+
+    def test_compact_image_controls_lightbox_preview_and_sidebar_search(self):
+        _, text = self.render_run(
+            report=REPORT,
+            baseline=[("row1__1440x900.png", png(1440, 900, b"b1"))],
+            after=[("row1__1440x900.png", png(1440, 900, b"a1"))],
+        )
+        self.assertIn('class="shot-wrap"', text)
+        self.assertIn('data-imgmode="compact"', text)
+        self.assertIn('data-imgmode="full"', text)
+        self.assertIn('data-preview="1"', text)
+        self.assertIn('data-lb="sbs"', text)
+        self.assertIn('data-lb="zin"', text)
+        self.assertIn('data-lb="zout"', text)
+        self.assertIn('id="row-search"', text)
+        self.assertIn('class="prog"', text)
+        self.assertIn('id="btt"', text)
+        script = re.search(r"<script>.*?</script>", text, re.S).group(0)
+        self.assertNotIn("innerHTML", script)
+
+    def test_cross_references_link_shots_tickets_and_rows_bidirectionally(self):
+        report = (
+            "# ABC-1 verify\n\n" + HEADER
+            + "| 1 | First check | screenshot 1440 | PASS | `shots/row1__1440x900.png` matches `ref-bug.png` and baseline `03b-baseline/shots/row1__1440x900.png`. |\n"
+            + "| 2 | Second check | screenshot 1440 | PASS | See row 1 and `shots/row1__1440x900.png` for the same fix. |\n"
+        )
+        _, text = self.render_run(
+            report=report,
+            before=[("ref-bug.png", png(800, 600, b"t1"))],
+            baseline=[("row1__1440x900.png", png(1440, 900, b"b1"))],
+            after=[
+                ("row1__1440x900.png", png(1440, 900, b"a1")),
+                ("row2__1440x900.png", png(1440, 900, b"a2")),
+            ],
+        )
+        c1, c2 = card(text, 1), card(text, 2)
+        # Inline clickable shot, ticket, and row references
+        self.assertIn('class="xref xref-shot" data-open-shot="', c1)
+        self.assertIn('class="xref xref-ticket" data-open-ticket="', c1)
+        self.assertIn('data-jump-row="row-1"', c2)
+        # Bidirectional cross-reference strips
+        self.assertIn('class="xrefs-bar"', c1)
+        self.assertIn('← Row 2', c1)
+        self.assertIn('ref-bug.png', c1)
+        self.assertIn('→ Row 1', c2)
+        # Clickable checklist table rows
+        self.assertIn('class="tbl-jump" data-jump-row="row-1"', text)
+
+    def test_inline_curtain_and_visual_diff_studio_controls(self):
+        _, text = self.render_run(
+            report=REPORT,
+            before=[("ref-bug.png", png(800, 600, b"t1"))],
+            baseline=[("row1__1440x900.png", png(1440, 900, b"b1"))],
+            after=[("row1__1440x900.png", png(1440, 900, b"a1"))],
+        )
+        c1 = card(text, 1)
+        # Inline curtain mode with zero extra <img> tags
+        self.assertIn('data-mode="curtain"', c1)
+        self.assertIn('class="curtain-range"', c1)
+        # Visual Diff Studio 5 modes & canvas pixel diff engine
+        for m in ("sbs", "curtain", "onion", "diff", "single"):
+            self.assertIn(f'data-lbmode="{m}"', text)
+        self.assertIn('id="lbdiffcanvas"', text)
+        self.assertIn('id="lbdiffstat"', text)
+        self.assertIn('id="lbthreshrange"', text)
+        self.assertIn('id="lbticketsel"', text)
+        self.assertIn('id="lbstrip"', text)
+        self.assertIn('data-lb="xhair"', text)
+        self.assertIn('data-lb="pix"', text)
+        self.assertIn('data-lb="matte"', text)
+
+    def test_workbench_toolbar_triage_theme_and_shortcuts(self):
+        _, text = self.render_run(
+            report=REPORT,
+            baseline=[
+                ("row1__1440x900.png", png(1440, 900, b"b1")),
+                ("row1__375x812.png", png(375, 812, b"b2")),
+            ],
+            after=[
+                ("row1__1440x900.png", png(1440, 900, b"a1")),
+                ("row1__375x812.png", png(375, 812, b"a2")),
+            ],
+        )
+        self.assertIn('data-global-vp="1440x900"', text)
+        self.assertIn('data-global-mode="curtain"', text)
+        self.assertIn('data-triage="ok"', text)
+        self.assertIn('data-triage="flag"', text)
+        self.assertIn('id="export-review"', text)
+        self.assertIn('id="theme-toggle"', text)
+        self.assertIn('id="kbd-modal"', text)
+        self.assertIn('id="toast"', text)
+
+
