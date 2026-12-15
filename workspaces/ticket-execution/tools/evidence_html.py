@@ -752,23 +752,25 @@ def pair_block(stem, b, a, run_dir, images, mismatch, mock=False, ref_ctx=None, 
         before = before.replace('class="fb', 'class="fb on', 1)
         after = after.replace('class="fa on', 'class="fa', 1)
     variant = f'<span class="vname">{esc(name)}</span>' if key[1] or key[0] == 10 ** 9 else ""
-    curtain_btn = ('<button type="button" class="mode" data-mode="curtain" '
-                   'title="Drag split curtain across Before and After">Curtain</button>') if (b and a) else ""
+    has_pair = bool(b and a)
+    default_mode = "curtain" if has_pair else "side"
+    slider_btn = (f'<button type="button" class="mode{" on" if default_mode == "curtain" else ""}" data-mode="curtain" '
+                  'title="Drag 1:1 slider across Before and After">Slider</button>') if has_pair else ""
     preview = ('<button type="button" class="mode preview-btn" data-preview="1" '
-               'title="Open visual diff inspector (Side-by-side, Curtain, Onion, Pixel diff)">Inspect ⤢</button>') if (b or a) else ""
-    ctrl = ('<span class="ctrl"><button type="button" class="mode on" data-mode="side">Side by side</button>'
-            + curtain_btn
+               'title="Open visual diff inspector (Side-by-side, Slider, Onion, Pixel diff)">Inspect ⤢</button>') if (b or a) else ""
+    ctrl = (f'<span class="ctrl">{slider_btn}'
+            f'<button type="button" class="mode{" on" if default_mode == "side" else ""}" data-mode="side">Side by side</button>'
             + '<button type="button" class="mode" data-mode="flip" title="Blink-compare Before and After at the same position">'
             'Flip Before↔After</button>' + preview + '<span class="now"></span></span>')
     curtain_ui = ('<div class="curtain-ui" aria-hidden="true">'
                   '<div class="curtain-line"><span>⇔</span></div>'
                   '<input type="range" class="curtain-range" min="0" max="100" value="50" aria-label="Before and After split position">'
-                  '</div>') if (b and a) else ""
-    return (f'<div class="cmp" data-mode="side"><div class="cmphead">{variant}{ctrl}</div>{warn}'
+                  '</div>') if has_pair else ""
+    return (f'<div class="cmp" data-mode="{default_mode}"><div class="cmphead">{variant}{ctrl}</div>{warn}'
             f'<div class="pair">{before}{after}{curtain_ui}</div></div>')
 
 
-def source_block(entries, rid, src, run_dir, images, mismatch, on, mock, ref_ctx=None):
+def source_block(entries, rid, src, run_dir, images, mismatch, on, mock, ref_ctx=None, is_harness=False):
     """One data source (mock or live) of a row: viewport tabs, one panel per width, All widths."""
     widths = {}
     for stem, b, a in entries:
@@ -785,9 +787,14 @@ def source_block(entries, rid, src, run_dir, images, mismatch, on, mock, ref_ctx
                       f'<h4 class="vph">{html.escape(w)}</h4>{body}</div>')
     if len(order) > 1:
         tabs.append('<button type="button" class="tab" data-w="all">All widths</button>')
-    banner = ('<p class="srcnote mockn"><span class="badge MOCKED">Mocked data (real app code)</span> '
-              'The real fixed code rendered with synthetic data. Before is the base code with the same mocked data.</p>'
-              if mock else '<p class="srcnote"><span class="badge LIVE">Live data</span></p>')
+    if mock and is_harness:
+        banner = ('<p class="srcnote mockn harnessn"><span class="badge PASS-MOCK">Isolated mock harness (not the live page)</span> '
+                  'Normal live check did not run. Component rendered in a temporary harness with filler props.</p>')
+    elif mock:
+        banner = ('<p class="srcnote mockn"><span class="badge MOCKED">Mocked data (real app code)</span> '
+                  'The real fixed code on the real page with synthetic data (live data lacked this case). Before is the base code with the same mocked data.</p>')
+    else:
+        banner = '<p class="srcnote"><span class="badge LIVE">Live data</span></p>'
     return (f'<div class="src{" on" if on else ""}" data-s="{src}">{banner}'
             f'<div class="tabs wtabs">{"".join(tabs)}</div>{"".join(panels)}</div>')
 
@@ -1058,6 +1065,30 @@ def row_xrefs_bar(num, ref_ctx):
     return f'<div class="xrefs-bar"><span class="xrefs-lbl">References</span>{"".join(chips)}</div>'
 
 
+def row_mock_callout(m):
+    """Plain-language callout on a card whenever a row relied on a mock harness or mocked data instead of a normal live pass."""
+    row = m["primary"]
+    status = row["status"] if row else None
+    mock_row = m["mock"]
+    if mock_row and status not in ("PASS", "PASS (mocked data)"):
+        mst = mock_row["status"]
+        live_lbl = html.escape(status or "NOT VERIFIED")
+        if mst == "FAIL (mock)":
+            return (f'<div class="mock-callout mock-callout-fail" role="note">'
+                    f'<strong>Normal live check did not pass ({live_lbl}) — and FAILED in isolated mock harness.</strong> '
+                    f'The real page was not verified locally, and the component check failed in the mock harness.</div>')
+        return (f'<div class="mock-callout mock-callout-harness" role="note">'
+                f'<strong>Mock pass only — normal live check did not pass ({live_lbl}).</strong> '
+                f'Verified only in an isolated component harness with filler props; the real page still needs live verification.</div>')
+    if status in ("PASS (mocked data)", "FAIL (mocked data)"):
+        verb = "Failed" if status.startswith("FAIL") else "Verified"
+        cls = "mock-callout-fail" if status.startswith("FAIL") else "mock-callout-data"
+        return (f'<div class="mock-callout {cls}" role="note">'
+                f'<strong>Normal live data did not reproduce this case.</strong> '
+                f'{verb} on the real page using overridden synthetic data (real app code).</div>')
+    return ""
+
+
 def row_card(m, live, mock, run_dir, images, mismatch, legacy=False, ref_ctx=None):
     """One card for a checklist row: heading, full task, Before vs. After (mock first, live second), notes."""
     esc = html.escape
@@ -1071,6 +1102,7 @@ def row_card(m, live, mock, run_dir, images, mismatch, legacy=False, ref_ctx=Non
         mock_chip = f' <span class="chip">mock pass: {badge(m["mock"]["status"])}</span>'
     kind = f' <span class="kind">{esc(row["kind"])}</span>' if row and row["kind"] else ""
     task = m["label"] or "(no task text in the report)"
+    is_harness = bool(m["mock"] and status not in ("PASS (mocked data)", "FAIL (mocked data)"))
     blocks = []
     sources = []
     if mock:
@@ -1078,11 +1110,13 @@ def row_card(m, live, mock, run_dir, images, mismatch, legacy=False, ref_ctx=Non
     if live:
         sources.append(("live", live))
     for i, (src, entries) in enumerate(sources):
-        blocks.append(source_block(entries, m["id"], src, run_dir, images, mismatch, i == 0, src == "mock", ref_ctx=ref_ctx))
+        blocks.append(source_block(entries, m["id"], src, run_dir, images, mismatch, i == 0, src == "mock",
+                                   ref_ctx=ref_ctx, is_harness=(src == "mock" and is_harness)))
     if len(sources) > 1:
         stabs = "".join(
             f'<button type="button" class="tab stab{" on" if i == 0 else ""}" data-s="{src}">'
-            f'{"Mocked data" if src == "mock" else "Live data"}</button>' for i, (src, _) in enumerate(sources))
+            f'{"Mock harness" if (src == "mock" and is_harness) else ("Mocked data" if src == "mock" else "Live data")}</button>'
+            for i, (src, _) in enumerate(sources))
         shots = f'<div class="srcs"><div class="tabs stabs">{stabs}</div>{"".join(blocks)}</div>'
     elif blocks:
         shots = f'<div class="srcs">{blocks[0]}</div>'
@@ -1094,11 +1128,12 @@ def row_card(m, live, mock, run_dir, images, mismatch, legacy=False, ref_ctx=Non
               f'<button type="button" class="act-btn triage-btn" data-triage="ok" data-row="{m["id"]}" title="Mark row reviewed &amp; approved">✓ Approve</button>'
               f'<button type="button" class="act-btn triage-btn" data-triage="flag" data-row="{m["id"]}" title="Flag row for follow-up">⚑ Flag</button>'
               f'</div>')
+    callout = row_mock_callout(m)
     return (f'<section class="card row" id="{m["id"]}" data-cats="{m["cats"]}" data-status="{st_cls}">'
             f'<div class="rowhead"><h3><a class="rn" href="#{m["id"]}" data-copy-link="#{m["id"]}" title="Copy link to {row_lbl}">{row_lbl}</a> '
             f'{top}{kind}{mock_chip}</h3>{triage}</div>'
             f'<p class="task">{_linkify_plain(task, ref_ctx, m["num"])}</p>'
-            f'{row_hint(m, bool(live), bool(mock))}{shots}{{XREFS_PLACEHOLDER_{m["id"]}}}{notes_html}</section>')
+            f'{callout}{row_hint(m, bool(live), bool(mock))}{shots}{{XREFS_PLACEHOLDER_{m["id"]}}}{notes_html}</section>')
 
 
 def row_models(rows, summary, live_nums, mock_nums):
@@ -1145,10 +1180,24 @@ def model_cats(m, has_mock_shots):
 
 def nav_item(m):
     esc = html.escape
-    status = m["primary"]["status"] if m["primary"] else (m["mock"]["status"] if m["mock"] else None)
-    return (f'<li><a class="navitem" href="#{m["id"]}" data-cats="{m["cats"]}" title="{esc(m["label"])}">'
+    primary_st = m["primary"]["status"] if m["primary"] else None
+    mock_st = m["mock"]["status"] if m["mock"] else None
+    status = primary_st if m["primary"] else mock_st
+    mock_attr = ""
+    sub = ""
+    badges_html = badge(status)
+    if mock_st and primary_st not in ("PASS", "PASS (mocked data)"):
+        mock_attr = ' data-mock="only"'
+        badges_html = f'{badge(status)} {badge(mock_st)}'
+        sub_txt = "Live not verified · mock pass only" if mock_st == "PASS (mock)" else "Live not verified · mock failed"
+        sub = f'<span class="nav-sub">{sub_txt}</span>'
+    elif primary_st in ("PASS (mocked data)", "FAIL (mocked data)"):
+        mock_attr = ' data-mock="data"'
+        sub = '<span class="nav-sub">Mocked data · live lacked case</span>'
+    return (f'<li><a class="navitem" href="#{m["id"]}" data-cats="{m["cats"]}"{mock_attr} title="{esc(m["label"])}">'
             f'<span class="nn">{esc(str(m["num"])) if m["num"] is not None else "?"}</span>'
-            f'<span class="nt">{esc(m["label"])}</span>{badge(status)}</a></li>')
+            f'<span class="nt">{esc(m["label"])}</span>'
+            f'<span class="nav-badges">{badges_html}</span>{sub}</a></li>')
 
 
 def group_rows(pairs):
@@ -1295,7 +1344,7 @@ h4{margin:10px 0 6px;font-size:12.5px;color:var(--text-2);font-family:var(--mono
 @media(max-width:760px){.pair{grid-template-columns:1fr}}
 .cmp[data-mode=flip] .pair{grid-template-columns:1fr}
 .cmp[data-mode=flip] .pair figure{display:none}.cmp[data-mode=flip] .pair figure.on{display:block}
-.cmp[data-mode=curtain] .pair{grid-template-columns:1fr;overflow:hidden;border:1px solid var(--border);border-radius:var(--radius);background:var(--subtle)}
+.cmp[data-mode=curtain] .pair{grid-template-columns:1fr;width:fit-content;max-width:100%;margin:0 auto;overflow:hidden;border:1px solid var(--border);border-radius:var(--radius);background:var(--subtle)}
 .cmp[data-mode=curtain] .pair figure{grid-area:1/1;position:relative}
 .cmp[data-mode=curtain] .pair figure.fa{z-index:2;clip-path:inset(0 0 0 var(--split,50%))}
 .cmp[data-mode=curtain] .pair figure .shot-wrap{border:0;border-radius:0;background:transparent}
@@ -1353,6 +1402,12 @@ td.s{white-space:nowrap;font-weight:700;width:1%;font-family:var(--mono);font-si
 .chip{font-size:11.5px;font-weight:500;color:var(--muted);display:inline-flex;align-items:center;gap:4px}
 .kind{font-size:10.5px;font-weight:600;color:var(--muted);text-transform:uppercase;background:var(--subtle);border:1px solid var(--border);border-radius:4px;padding:1px 5px;letter-spacing:.04em;font-family:var(--mono)}
 .srcnote{margin:0 0 8px;font-size:12.5px;color:var(--text-2);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mock-banner{margin:10px 0 0;padding:10px 12px;border-radius:6px;border:1px solid var(--md-bd);border-left:4px solid var(--md-dot);background:var(--md-bg);color:var(--md-fg);font-size:12.5px;line-height:1.45;display:flex;flex-direction:column;gap:2px}
+.mock-banner-harness{border-color:var(--nv-bd);border-left-color:var(--nv-dot);background:var(--nv-bg);color:var(--nv-fg)}
+.mock-banner strong{font-size:13px;font-weight:700}
+.mock-callout{margin:0 0 10px;padding:8px 11px;border-radius:5px;font-size:12.5px;line-height:1.45;border:1px solid var(--md-bd);border-left:3px solid var(--md-dot);background:var(--md-bg);color:var(--md-fg)}
+.mock-callout-harness{border-color:var(--nv-bd);border-left-color:var(--nv-dot);background:var(--nv-bg);color:var(--nv-fg)}
+.mock-callout-fail{border-color:var(--fail-bd);border-left-color:var(--fail-dot);background:var(--fail-bg);color:var(--fail-fg)}
 .tabs{display:none;gap:4px;flex-wrap:wrap;margin:0 0 8px}.js .tabs{display:flex}
 .tab,.mode,.pill{border:1px solid var(--border);background:var(--surface);border-radius:5px;padding:3px 9px;cursor:pointer;font:inherit;font-size:12px;font-weight:500;color:var(--text-2)}
 .tab:hover,.mode:hover,.pill:hover{border-color:var(--border-strong);color:var(--text);background:var(--subtle)}
@@ -1413,7 +1468,13 @@ td.s{white-space:nowrap;font-weight:700;width:1%;font-family:var(--mono);font-si
 .navitem.active{background:var(--muted-bg);border-color:var(--border-strong)}
 .navitem .nn{font-weight:700;color:var(--muted);font-family:var(--mono);font-variant-numeric:tabular-nums}
 .navitem.active .nn{color:var(--text)}
-.navitem .badge{grid-column:2;justify-self:start;font-size:10px;line-height:15px;padding:0 5px}
+.navitem .nav-badges{grid-column:2;display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:2px}
+.navitem .badge{font-size:10px;line-height:15px;padding:0 5px}
+.navitem .nav-sub{grid-column:2;font-size:10.5px;line-height:1.3;color:var(--muted);margin-top:1px}
+.navitem[data-mock="only"]{border-left:2px solid var(--nv-dot)}
+.navitem[data-mock="only"] .nav-sub{color:var(--nv-fg);font-weight:500}
+.navitem[data-mock="data"]{border-left:2px solid var(--md-dot)}
+.navitem[data-mock="data"] .nav-sub{color:var(--md-fg);font-weight:500}
 .navitem[data-triage="ok"] .nn::after{content:"✓";color:var(--pass-dot);margin-left:2px}
 .navitem[data-triage="flag"] .nn::after{content:"⚑";color:var(--fail-dot);margin-left:2px}
 .nt{overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
@@ -2210,7 +2271,7 @@ LIGHTBOX = (
     '<span class="lbmeta"><span id="lbside" class="badge"></span><span id="lbcap" class="lbcap"></span></span>'
     '<div class="lbmodes" role="group" aria-label="Comparison mode">'
     '<button type="button" data-lbmode="sbs" data-lb="sbs" id="lbsbs" title="Side by side synced zoom &amp; pan (1)">Side by side</button>'
-    '<button type="button" data-lbmode="curtain" title="Draggable split curtain (2)">Curtain</button>'
+    '<button type="button" data-lbmode="curtain" title="Draggable 1:1 Before/After slider (2)">Slider</button>'
     '<button type="button" data-lbmode="onion" title="Onion-skin opacity blend (3)">Onion</button>'
     '<button type="button" data-lbmode="diff" title="Pixel-by-pixel diff heatmap (4)">Pixel diff</button>'
     '<button type="button" data-lbmode="single" title="Single image + blink swap (5)">Single</button>'
@@ -2423,8 +2484,8 @@ def render(key, before, after, rows, counts, report_text, run_dir, baseline=(), 
     cmp_group = (
         '<div class="tgroup" role="group" aria-label="Compare mode for all rows">'
         '<span class="tgroup-lbl">Compare</span>'
-        '<button type="button" class="tbtn on" data-global-mode="side">Side</button>'
-        '<button type="button" class="tbtn" data-global-mode="curtain">Curtain</button>'
+        '<button type="button" class="tbtn on" data-global-mode="curtain">Slider</button>'
+        '<button type="button" class="tbtn" data-global-mode="side">Side</button>'
         '<button type="button" class="tbtn" data-global-mode="flip">Flip</button>'
         '</div>'
     ) if row_mode else ""
@@ -2454,6 +2515,10 @@ def render(key, before, after, rows, counts, report_text, run_dir, baseline=(), 
 
     # Clickable KPI filter strip
     kpis = ""
+    mock_banner = ""
+    harness_passes = [l for l in summary.get("laterPasses", []) if l.get("mock")]
+    h_pass = sum(l["pass"] for l in harness_passes)
+    h_fail = sum(l["fail"] for l in harness_passes)
     if rows:
         n_verified = counts["pass"] + md["passMockData"]
         n_mocked = sum("mocked" in m["cats"].split() for m in models)
@@ -2462,17 +2527,44 @@ def render(key, before, after, rows, counts, report_text, run_dir, baseline=(), 
         kpi_items = [
             f'<button type="button" class="kpi" data-filter="verified"><span class="dot dot-pass"></span><strong>{n_verified}</strong> Verified</button>',
         ]
-        if n_mocked:
+        if h_pass or h_fail:
+            kpi_items.append(
+                f'<button type="button" class="kpi" data-filter="mocked"><span class="dot dot-md"></span>'
+                f'<strong>{h_pass}</strong> Mock pass{f" ({h_fail} failed)" if h_fail else ""}</button>'
+            )
+        elif n_mocked:
             kpi_items.append(f'<button type="button" class="kpi" data-filter="mocked"><span class="dot dot-md"></span><strong>{n_mocked}</strong> Mocked</button>')
         if n_failed:
             kpi_items.append(f'<button type="button" class="kpi" data-filter="issues"><span class="dot dot-fail"></span><strong>{n_failed}</strong> Failed</button>')
         if n_nv:
-            kpi_items.append(f'<button type="button" class="kpi" data-filter="issues"><span class="dot dot-nv"></span><strong>{n_nv}</strong> Not verified</button>')
+            kpi_items.append(f'<button type="button" class="kpi" data-filter="issues"><span class="dot dot-nv"></span><strong>{n_nv}</strong> Not verified (live)</button>')
         kpis = f'<div class="kpis">{"".join(kpi_items)}</div>'
+
+        if h_pass or h_fail:
+            all_unverified_live = (n_verified == 0)
+            title = ("Mock pass only — normal live check did not pass"
+                     if all_unverified_live else
+                     "Partial mock pass — some rows did not pass the normal live check")
+            mock_banner = (
+                f'<div class="mock-banner mock-banner-harness" role="note">'
+                f'<strong>{title}</strong>'
+                f'<span>{h_pass} passed, {h_fail} failed in an isolated mock harness '
+                f'({counts["pass"]} live passed, {n_nv} not verified on the real page).</span>'
+                f'</div>'
+            )
+        elif md["passMockData"] or md["failMockData"]:
+            n_md_rows = md["passMockData"] + md["failMockData"]
+            mock_banner = (
+                f'<div class="mock-banner mock-banner-data" role="note">'
+                f'<strong>Mocked data used — live data did not reproduce {n_md_rows} row(s)</strong>'
+                f'<span>Real app code verified on the real page with overridden synthetic data '
+                f'({counts["pass"]} live, {md["passMockData"]} mocked data passed).</span>'
+                f'</div>'
+            )
 
     prog = progress_bar(counts, md) if rows else ""
     head = (f'<header><div class="head-top"><div><h1>{esc(key)}: evidence</h1><div class="meta">{meta}</div></div></div>'
-            + (f'<div class="sum-row"><p class="sum">{count_line(counts, md)}</p></div>{prog}{kpis}' if rows else "")
+            + (f'<div class="sum-row"><p class="sum">{count_line(counts, md)}</p></div>{prog}{kpis}{mock_banner}' if rows else "")
             + toolbar + '</header>')
     main = []
     if summary.get("disagree"):

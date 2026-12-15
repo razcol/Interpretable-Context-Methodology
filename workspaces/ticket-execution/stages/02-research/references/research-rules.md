@@ -26,7 +26,14 @@ The siblings are the repos the "Siblings" line in `<data-root>/workspaces/ticket
 - the line or a ticket comment asks for an editor action, or says a field is missing;
 - a sibling reads a field the run's root does not select.
 
-`wp: no` for layout, style, hard-coded copy, Prisma-only data, server actions, and behavior on data the root already selects and renders. Each mark gets one clause of reason. A `wp: no` line runs no command.
+`wp: no` for layout, style, hard-coded copy, Prisma-only data, server actions, and behavior on data the root already selects and renders. Each mark gets one clause of reason. A `wp: no` line runs no schema command (`section`, `type`, `choices`, `check-fragment`, `check-repo`), except the **Route and section lookup** below when the line targets a CMS template or flexible section.
+
+### Route and section lookup (CMS templates & sections)
+
+Even on a CSS-only or layout-only (`wp: no`) ticket, Next.js routes CMS pages dynamically through `[...pageUri]/page.js`, so code search alone cannot tell you which live URL renders a template or flexible section, or which `{section}` blocks sit on that page. Whenever an acceptance line lives in `components/Templates/<Name>/` or `components/Sections/<Name>/`:
+- If the ticket does not already name a known local route, run `wp_graphql.py find-pages --template <Name> --repo <root>` (for a template) or `wp_graphql.py find-pages --section <Name> --repo <root>` (for a flexible section), with `required_permissions: all`, to find live WordPress URI(s) and their ordered flexible sections.
+- If the ticket already names a CMS URI and the change interacts with sibling sections or template layout, run `wp_graphql.py find-pages --uri </path/> --repo <root>` to confirm the page's exact template and ordered flexible sections.
+- Record the discovered URI(s) and section list under that line's `live route:` bullet in `research.md` (or `live route: none found` / `live route: unconfirmed (<code>)`). Never brute-force `curl` sitemaps, homepage links, or rendered HTML to guess CMS routes or section lists. Running `find-pages` does not turn a `wp: no` line into `wp: yes` for schema changes.
 
 ### How to run
 
@@ -47,6 +54,9 @@ Working directory is the folder that contains the SKILL.md named in this stage's
 | Every fragment in the repo (only when a line is about that) | `check-repo` | intake root |
 | "The sibling has it" | the same `section` or `type` call | the sibling root and the intake root, one block each |
 | "Missing", "not there", "add this field", "editors create" | `section` or `type` on the parent | intake root; the claim is allowed only when `ok: true` and the tree does not contain the name |
+| Which live WordPress URI(s) render a CMS template (`components/Templates/<Name>/`) and what flexible sections are on them | `find-pages --template <Name>` | intake root |
+| Which live WordPress URI(s) place a CMS flexible section (`components/Sections/<Name>/`) | `find-pages --section <Name>` | intake root |
+| What template and ordered flexible sections sit on one live CMS URI | `find-pages --uri </path/>` | intake root |
 
 `diff-group` is not used in this stage.
 
@@ -81,7 +91,7 @@ Working directory is the folder that contains the SKILL.md named in this stage's
 
 The skill never confirms these. Write them under `not settled`, never as schema facts:
 - admin titles and labels;
-- whether editors filled values, and page content;
+- whether editors filled field values (text, images, repeater rows); `find-pages` settles live page URIs, assigned template, and ordered flexible section layout names, not the field values inside them;
 - ACF location rules (where `summary` says a GraphQL type is attached is a schema fact; the ACF location rule is not);
 - required, Seamless, min and max;
 - a choice list after `CHOICES_UNAVAILABLE`.
@@ -105,6 +115,7 @@ The skill never confirms these. Write them under `not settled`, never as schema 
 ## Per acceptance line
 1. <line from intake.md>
    - lives in: `<path>` (<what it does there>)
+   - live route: `<uri(s)>` (template `<type>`, sections: `<list or none>`), or `none found` / `unconfirmed (<code>)` (only for CMS templates/sections looked up via `find-pages`)
    - data: `<fragment, field, action or none>` (what the code selects)
    - wp: <yes | no> (<one clause: why>)
    - live (<repo folder name>): `<command> <arg>`, permissions all, ok <true | false CODE>[, retried with --refresh], host <endpointHost>

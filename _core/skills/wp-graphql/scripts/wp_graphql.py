@@ -446,6 +446,17 @@ def cache_is_fresh(saved: dict | None) -> bool:
     return time.time() - int(saved.get("fetchedAt") or 0) < SCHEMA_TTL_SECONDS
 
 
+def run_graphql(settings: dict, refresh: bool, query: str) -> dict:
+    token = cached_token(settings, refresh)
+    try:
+        return post_graphql(settings, token, query)
+    except AuthError:
+        if settings.get("from_env"):
+            raise
+        token = cached_token(settings, True)
+        return post_graphql(settings, token, query)
+
+
 def load_schema(settings: dict, refresh: bool) -> tuple[dict, bool]:
     path = CACHE_DIR / f"schema-{cache_key(settings['endpoint'])}.json"
     if not refresh:
@@ -453,14 +464,7 @@ def load_schema(settings: dict, refresh: bool) -> tuple[dict, bool]:
         schema = (saved or {}).get("schema")
         if cache_is_fresh(saved) and isinstance(schema, dict):
             return schema, True
-    token = cached_token(settings, refresh)
-    try:
-        payload = post_graphql(settings, token, INTROSPECTION)
-    except AuthError:
-        if settings.get("from_env"):
-            raise
-        token = cached_token(settings, True)
-        payload = post_graphql(settings, token, INTROSPECTION)
+    payload = run_graphql(settings, refresh, INTROSPECTION)
     schema = compact_schema(payload)
     write_private(path, json.dumps({"version": CACHE_VERSION, "fetchedAt": int(time.time()), "schema": schema}))
     return schema, False
@@ -1791,6 +1795,345 @@ def command_diff_group(schema: dict, schema_cached: bool, section: str, plan: di
     }
 
 
+MAX_FIND_PAGES = 5
+FIND_PAGE_SIZE = 100
+CONTENT_TYPE_ORDER = {"Page": 0, "Model": 1, "Post": 2, "Article": 3}
+
+
+def type_field_map(schema: dict, type_name: str | None) -> dict[str, dict]:
+    if not type_name:
+        return {}
+    item = schema.get(type_name) or {}
+    return {f["name"]: f for f in (item.get("fields") or []) if f.get("name")}
+
+
+def collection_field_for_type(schema: dict, content_type: str) -> str | None:
+    preferred = content_type.lower() + "s"
+    fallback: str | None = None
+    for parent in ("RootQuery", "Query"):
+        fields = (schema.get(parent) or {}).get("fields") or []
+        for f in fields:
+            conn_name = f.get("named")
+            conn_fields = type_field_map(schema, conn_name)
+            nodes_field = conn_fields.get("nodes")
+            if not nodes_field or nodes_field.get("named") != content_type:
+                continue
+            if f["name"].lower() == preferred:
+                return f["name"]
+            if fallback is None:
+                fallback = f["name"]
+    return fallback
+
+
+def node_selection_for_type(schema: dict, content_type: str) -> tuple[str, dict[str, bool]]:
+    fields = type_field_map(schema, content_type)
+    parts = ["__typename"]
+    for scalar in ("uri", "slug", "title", "status"):
+        if scalar in fields:
+            parts.append(scalar)
+    has_template = False
+    if "template" in fields:
+        has_template = True
+        tpl_fields = type_field_map(schema, fields["template"].get("named"))
+        if "templateName" in tpl_fields:
+            parts.append("template { __typename templateName }")
+        else:
+            parts.append("template { __typename }")
+    has_he_flex = False
+    if "fields" in fields:
+        fg_fields = type_field_map(schema, fields["fields"].get("named"))
+        if "flexible" in fg_fields:
+            has_he_flex = True
+            parts.append("fields { flexible { __typename } }")
+    has_en_flex = False
+    if "enFields" in fields:
+        efg_fields = type_field_map(schema, fields["enFields"].get("named"))
+        if "enFlexible" in efg_fields:
+            has_en_flex = True
+            parts.append("enFields { enFlexible { __typename } }")
+    return " ".join(parts), {
+        "has_template": has_template,
+        "has_he_flex": has_he_flex,
+        "has_en_flex": has_en_flex,
+    }
+
+
+def normalize_template_name(value: str) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9]", "", value).lower()
+    if cleaned.startswith("template") and len(cleaned) > len("template"):
+        cleaned = cleaned[len("template") :]
+    if cleaned.endswith("template") and len(cleaned) > len("template"):
+        cleaned = cleaned[: -len("template")]
+    return cleaned
+
+
+def normalize_section_name(value: str) -> str:
+    stripped = section_from_layout(value.strip())
+    return re.sub(r"[^a-zA-Z0-9]", "", stripped).lower()
+
+
+def extract_node_record(node: dict, fallback_content_type: str) -> dict:
+    tpl = node.get("template")
+    template_info = None
+    if isinstance(tpl, dict) and (tpl.get("__typename") or tpl.get("templateName")):
+        template_info = {
+            "type": tpl.get("__typename"),
+            "name": tpl.get("templateName"),
+        }
+    he_flex = ((node.get("fields") or {}).get("flexible") or []) if isinstance(node.get("fields"), dict) else []
+    en_flex = ((node.get("enFields") or {}).get("enFlexible") or []) if isinstance(node.get("enFields"), dict) else []
+    sections = [
+        section_from_layout(item["__typename"])
+        for item in he_flex
+        if isinstance(item, dict) and item.get("__typename")
+    ]
+    en_sections = [
+        section_from_layout(item["__typename"])
+        for item in en_flex
+        if isinstance(item, dict) and item.get("__typename")
+    ]
+    return {
+        "contentType": node.get("__typename") or fallback_content_type,
+        "uri": node.get("uri") or "",
+        "slug": node.get("slug") or "",
+        "title": node.get("title") or "",
+        "status": node.get("status") or "",
+        "template": template_info,
+        "sections": sections,
+        "enSections": en_sections,
+    }
+
+
+def match_sort_key(record: dict) -> tuple[int, int, str]:
+    ctype_rank = CONTENT_TYPE_ORDER.get(record.get("contentType") or "", 99)
+    slug = (record.get("slug") or "").lower()
+    uri = (record.get("uri") or "").lower()
+    is_test = 1 if ("test" in re.split(r"[^a-z0-9]+", slug) or slug.endswith("test")) else 0
+    return (ctype_rank, is_test, uri)
+
+
+def format_section_list(sections: list[str], cap: int = 6) -> str:
+    if not sections:
+        return "none"
+    shown = ", ".join(sections[:cap])
+    if len(sections) > cap:
+        shown += f" (+{len(sections) - cap} more)"
+    return shown
+
+
+def format_match_summary(record: dict) -> str:
+    uri = record.get("uri") or "(no uri)"
+    ctype = record.get("contentType") or "Node"
+    tpl = record.get("template")
+    tpl_label = (tpl.get("type") or tpl.get("name")) if isinstance(tpl, dict) else None
+    parts = [ctype]
+    if tpl_label:
+        parts.append(tpl_label)
+    parts.append(f"sections: {format_section_list(record.get('sections') or [])}")
+    if record.get("enSections"):
+        parts.append(f"enSections: {format_section_list(record['enSections'])}")
+    return f"{uri} ({', '.join(parts)})"
+
+
+def parse_find_types(raw: str | None) -> list[str]:
+    if not raw:
+        return list(CONTENT_TYPES)
+    lookup = {name.lower(): name for name in CONTENT_TYPES}
+    chosen: list[str] = []
+    for part in raw.split(","):
+        cleaned = part.strip()
+        if not cleaned:
+            continue
+        matched = lookup.get(cleaned.lower())
+        if not matched:
+            raise UsageError(f"Unknown content type {cleaned!r}. Expected a comma list from {', '.join(CONTENT_TYPES)}.")
+        if matched not in chosen:
+            chosen.append(matched)
+    if not chosen:
+        raise UsageError("--types must name at least one content type.")
+    return chosen
+
+
+def command_find_pages(
+    schema: dict,
+    schema_cached: bool,
+    query_fn,
+    *,
+    template: str | None = None,
+    section: str | None = None,
+    uri: str | None = None,
+    types: str | None = None,
+    limit: int = 20,
+) -> dict:
+    modes = [name for name, val in (("template", template), ("section", section), ("uri", uri)) if val]
+    if len(modes) != 1:
+        raise UsageError("Pass exactly one of --template, --section, or --uri.")
+    if limit < 1 or limit > 100:
+        raise UsageError("--limit must be between 1 and 100.")
+    mode = modes[0]
+    requested_types = parse_find_types(types)
+
+    if mode == "uri":
+        assert uri is not None
+        normalized_uri = uri.strip()
+        if not normalized_uri.startswith("/"):
+            normalized_uri = "/" + normalized_uri
+        rq_fields = type_field_map(schema, "RootQuery") or type_field_map(schema, "Query")
+        if "nodeByUri" not in rq_fields:
+            raise SchemaError("The schema does not expose RootQuery.nodeByUri.")
+        fragments: list[str] = []
+        searched: list[str] = []
+        for ctype in requested_types:
+            if ctype in schema:
+                sel, _ = node_selection_for_type(schema, ctype)
+                fragments.append(f"... on {ctype} {{ {sel} }}")
+                searched.append(ctype)
+        if not fragments:
+            raise SchemaError("No requested content types exist in the schema.")
+
+        def fetch_uri(target_uri: str) -> dict | None:
+            q = f"{{ nodeByUri(uri: {json.dumps(target_uri)}) {{ __typename {' '.join(fragments)} }} }}"
+            payload = query_fn(q)
+            node = (payload.get("data") or {}).get("nodeByUri")
+            return node if isinstance(node, dict) else None
+
+        node = fetch_uri(normalized_uri)
+        if node is None:
+            alt = normalized_uri.rstrip("/") if normalized_uri.endswith("/") and normalized_uri != "/" else normalized_uri + "/"
+            if alt != normalized_uri:
+                node = fetch_uri(alt)
+        matches = [extract_node_record(node, node.get("__typename") or "Node")] if node else []
+        if matches:
+            summary = [
+                f"Found live WordPress node for URI {normalized_uri}.",
+                format_match_summary(matches[0]),
+            ]
+        else:
+            summary = [f"No live WordPress node found for URI {normalized_uri}."]
+        return {
+            "ok": True,
+            "command": "find-pages",
+            "schemaCached": schema_cached,
+            "mode": "uri",
+            "query": normalized_uri,
+            "typesSearched": searched,
+            "scanned": 1,
+            "truncated": False,
+            "summary": summary,
+            "matches": matches,
+        }
+
+    # template or section scan across content types
+    target_norm = normalize_template_name(template) if mode == "template" else normalize_section_name(section or "")
+    if not target_norm:
+        raise UsageError(f"--{mode} must not be empty.")
+
+    searchable: list[tuple[str, str, str]] = []
+    for ctype in requested_types:
+        if ctype not in schema:
+            continue
+        coll = collection_field_for_type(schema, ctype)
+        if not coll:
+            continue
+        sel, caps = node_selection_for_type(schema, ctype)
+        if mode == "template" and not caps["has_template"]:
+            continue
+        if mode == "section" and not (caps["has_he_flex"] or caps["has_en_flex"]):
+            continue
+        searchable.append((ctype, coll, sel))
+
+    if not searchable:
+        summary = [f"No content types in {', '.join(requested_types)} support {mode} lookup in this schema."]
+        return {
+            "ok": True,
+            "command": "find-pages",
+            "schemaCached": schema_cached,
+            "mode": mode,
+            "query": template if mode == "template" else section,
+            "typesSearched": [],
+            "scanned": 0,
+            "truncated": False,
+            "summary": summary,
+            "matches": [],
+        }
+
+    cursors: dict[str, str | None] = {ctype: None for ctype, _, _ in searchable}
+    active: list[tuple[str, str, str]] = list(searchable)
+    scanned = 0
+    truncated = False
+    all_matches: list[dict] = []
+
+    for page_index in range(MAX_FIND_PAGES):
+        if not active:
+            break
+        blocks: list[str] = []
+        for ctype, coll, sel in active:
+            after_arg = f", after: {json.dumps(cursors[ctype])}" if cursors[ctype] else ""
+            blocks.append(
+                f"t_{ctype}: {coll}(first: {FIND_PAGE_SIZE}{after_arg}) {{ "
+                f"pageInfo {{ hasNextPage endCursor }} nodes {{ {sel} }} }}"
+            )
+        payload = query_fn("{ " + " ".join(blocks) + " }")
+        data = payload.get("data") or {}
+        next_active: list[tuple[str, str, str]] = []
+        for ctype, coll, sel in active:
+            conn = data.get(f"t_{ctype}") or {}
+            nodes = conn.get("nodes") or []
+            for raw_node in nodes:
+                if not isinstance(raw_node, dict):
+                    continue
+                scanned += 1
+                rec = extract_node_record(raw_node, ctype)
+                if mode == "template":
+                    tpl = rec.get("template") or {}
+                    candidates = [
+                        normalize_template_name(v)
+                        for v in (tpl.get("type") or "", tpl.get("name") or "")
+                        if v
+                    ]
+                    if target_norm in candidates:
+                        all_matches.append(rec)
+                else:
+                    all_sec = [normalize_section_name(s) for s in (rec["sections"] + rec["enSections"])]
+                    if target_norm in all_sec:
+                        all_matches.append(rec)
+            page_info = conn.get("pageInfo") or {}
+            if page_info.get("hasNextPage") and page_info.get("endCursor"):
+                cursors[ctype] = str(page_info["endCursor"])
+                next_active.append((ctype, coll, sel))
+        active = next_active
+        if page_index == MAX_FIND_PAGES - 1 and active:
+            truncated = True
+
+    all_matches.sort(key=match_sort_key)
+    if len(all_matches) > limit:
+        truncated = True
+    returned = all_matches[:limit]
+    searched_names = [ctype for ctype, _, _ in searchable]
+    query_label = template if mode == "template" else section
+    if returned:
+        noun = "match" if len(all_matches) == 1 else "matches"
+        head = f"Found {len(all_matches)} {noun} for {mode} {query_label} (scanned {scanned} nodes across {', '.join(searched_names)})."
+        if truncated:
+            head += f" Showing first {len(returned)}."
+        summary = [head] + [format_match_summary(rec) for rec in returned[:10]]
+    else:
+        summary = [f"No live WordPress pages found for {mode} {query_label} (scanned {scanned} nodes across {', '.join(searched_names)})."]
+
+    return {
+        "ok": True,
+        "command": "find-pages",
+        "schemaCached": schema_cached,
+        "mode": mode,
+        "query": query_label,
+        "typesSearched": searched_names,
+        "scanned": scanned,
+        "truncated": truncated,
+        "summary": summary,
+        "matches": returned,
+    }
+
+
 class CommandParser(argparse.ArgumentParser):
     def error(self, message: str) -> None:
         emit({"ok": False, "error": {"code": "USAGE", "message": message}}, 1)
@@ -1817,6 +2160,12 @@ def build_parser() -> argparse.ArgumentParser:
     diff = sub.add_parser("diff-group", parents=[common])
     diff.add_argument("name")
     diff.add_argument("--plan", required=True, help="Field plan JSON (schemaVersion 1).")
+    find = sub.add_parser("find-pages", parents=[common])
+    find.add_argument("--template", help="Template name (e.g. ApSafety, Template_ApSafety, ApSafetyTemplate).")
+    find.add_argument("--section", help="Flexible section name (e.g. CarbookSection, FieldsFlexibleCarbookSectionLayout).")
+    find.add_argument("--uri", help="Inspect one live WordPress URI (e.g. /apsafety/).")
+    find.add_argument("--types", help="Comma-separated content types (default: Page,Post,Model,Article).")
+    find.add_argument("--limit", type=int, default=20, help="Max matches to return (1-100, default 20).")
     return parser
 
 
@@ -1845,6 +2194,19 @@ def main() -> None:
         emit(command_check_repo(schema, schema_cached, repo))
     if args.command == "diff-group":
         emit(command_diff_group(schema, schema_cached, args.name, plan))
+    if args.command == "find-pages":
+        emit(
+            command_find_pages(
+                schema,
+                schema_cached,
+                lambda q: run_graphql(settings, args.refresh, q),
+                template=args.template,
+                section=args.section,
+                uri=args.uri,
+                types=args.types,
+                limit=args.limit,
+            )
+        )
     raise UsageError("Unknown command.")
 
 

@@ -679,9 +679,10 @@ class BaselineCli(unittest.TestCase):
         self.assertIn('id="lb"', text)
         for want in ('data-lb="prev"', 'data-lb="next"', 'data-lb="swap"', 'data-lb="close"', "Esc"):
             self.assertIn(want, text)
+        self.assertIn('data-mode="curtain" title="Drag 1:1 slider across Before and After">Slider</button>', text)
         self.assertIn('data-mode="side">Side by side</button>', text)
         self.assertIn("Flip Before↔After</button>", text)
-        self.assertIn('<div class="cmp" data-mode="side">', text)
+        self.assertIn('<div class="cmp" data-mode="curtain">', text)
         self.assertIn('<figure class="fb">', text)
         self.assertIn('<figure class="fa on">', text)
         self.assertEqual(len(re.findall(r'<img class="zoom"', text)), 2)
@@ -947,7 +948,7 @@ class MockShots(unittest.TestCase):
             mock_after=[("row5__1440x900.png", ma), ("row5__375x812.png", png(375, 812, b"ma5s"))])
         self.assertEqual((out["mockCount"], out["afterCount"], out["baselineCount"]), (4, 0, 0))
         c = card(text, 5)
-        self.assertIn("Mocked data (real app code)", c)
+        self.assertIn("Isolated mock harness (not the live page)", c)
         self.assertIn("data:image/png;base64," + base64.b64encode(mb).decode(), c)
         self.assertIn("data:image/png;base64," + base64.b64encode(ma).decode(), c)
         self.assertIn("05-verify/shots/mock/before/row5__1440x900.png", c)
@@ -998,7 +999,7 @@ class MockShots(unittest.TestCase):
         self.assertIn("data:image/png;base64," + base64.b64encode(shot).decode(), text)
         c10, c11 = card(text, 10), card(text, 11)
         self.assertIn("05-verify/shots/mock/row10__1440x900.png", c10)
-        self.assertIn("Mocked data (real app code)", c10)
+        self.assertIn("Isolated mock harness (not the live page)", c10)
         self.assertIn("No Before shot for this width.", c10)
         self.assertIn('badge PASS-MOCK', c10)
         self.assertIn('<span class="badge FAIL-MOCK" title="FAIL (mock)">FAIL (mock)</span>', c11)
@@ -1298,5 +1299,36 @@ class UiUxImprovements(unittest.TestCase):
         self.assertIn('id="theme-toggle"', text)
         self.assertIn('id="kbd-modal"', text)
         self.assertIn('id="toast"', text)
+
+    def test_mock_pass_clarity_across_header_sidebar_and_cards(self):
+        report = (
+            "version: 1\n\n# OND-102 verify\n\n"
+            "- result: 0 PASS, 0 FAIL, 2 NOT VERIFIED. Mock pass below: 1 PASS (mock), 0 FAIL\n\n"
+            "| # | Kind | Line | Check | Result | Verified at | Evidence |\n"
+            "|---|------|------|-------|--------|-------------|----------|\n"
+            "| 1 | change | Hero banner flush | not checkable locally | NOT VERIFIED | v1 | harness only |\n"
+            "| 2 | keep | Desktop layout | not checkable locally | NOT VERIFIED | v1 | no harness |\n\n"
+            "## Mock pass (temporary harness, removed)\n\n"
+            "| # | Kind | Line | Check | Result | Verified at | Evidence |\n"
+            "|---|------|------|-------|--------|-------------|----------|\n"
+            "| 1 | change | Hero banner flush | harness 375 | PASS (mock) | v1 | shots/mock/after/row1__375x812.png |\n"
+        )
+        _, text = self.render_run(
+            report=report,
+            mock_before=[("row1__375x812.png", png(375, 812, b"mb"))],
+            mock_after=[("row1__375x812.png", png(375, 812, b"ma"))],
+        )
+        # Header banner & KPI clearly distinguish mock pass from normal live check
+        self.assertIn("Mock pass only — normal live check did not pass", text)
+        self.assertIn("Mock pass</button>", text)
+        # Sidebar nav shows both live NOT VERIFIED and PASS (MOCK) with plain-language subline
+        self.assertIn('data-mock="only"', text)
+        self.assertIn("Live not verified · mock pass only", text)
+        # Card callout & source banner distinguish isolated mock harness from real live check
+        c1 = card(text, 1)
+        self.assertIn("Mock pass only — normal live check did not pass (NOT VERIFIED).", c1)
+        self.assertIn("Isolated mock harness (not the live page)", c1)
+        self.assertIn('<div class="cmp" data-mode="curtain">', c1)
+
 
 

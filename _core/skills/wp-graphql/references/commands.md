@@ -100,6 +100,26 @@ A plan over 256 KB, nested deeper than 6 levels, with unknown keys, or with a fi
 
 Children of a field with a shared `shape` (media, button, spacing) are not compared.
 
+## find-pages
+
+Finds live WordPress pages/posts/models/articles that use a template or flexible section, or inspects one URI directly via `nodeByUri`, returning each node's `uri`, `template`, and ordered flexible `sections` (`fields.flexible`) / `enSections` (`enFields.enFlexible`). Never `curl` sitemaps or scrape rendered HTML to guess CMS routes or section blocks when this command can answer directly.
+
+Pass exactly one of:
+- `--template NAME`: matches normalized `template.__typename` or `template.templateName` (so `ApSafety`, `Template_ApSafety`, and `ApSafetyTemplate` all match `Template_ApSafety`).
+- `--section NAME`: matches normalized flexible layout names across `fields.flexible` and `enFields.enFlexible` (so `CarbookSection` and `FieldsFlexibleCarbookSectionLayout` both match).
+- `--uri /path/`: looks up one node via `nodeByUri` (automatically retries once toggling a trailing slash if not found).
+
+Optional flags: `--types Page,Model,Post,Article` (subset of content types to scan), `--limit N` (1–100, default 20). Non-test slugs sort ahead of `-test` slugs within each content type (`Page` first).
+
+| Field | Meaning |
+|---|---|
+| `mode` | `template`, `section`, or `uri`. |
+| `query` | The value passed to `--template`, `--section`, or `--uri`. |
+| `typesSearched` | Content types queried in the schema. |
+| `scanned` | Number of nodes inspected (capped at 500 per content type). |
+| `truncated` | True when scanning hit the per-type page cap or `--limit` truncated the returned list. |
+| `matches` | Matching nodes: `{contentType, uri, slug, title, status, template: {type, name} | null, sections: [...], enSections: [...]}`. |
+
 ## Shared flags
 
 - `--repo` (required): Next app root. The store is `dist/dev/cache/store.json` under that root, or `code/dist/dev/cache/store.json`.

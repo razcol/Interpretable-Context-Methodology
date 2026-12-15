@@ -531,5 +531,168 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(wp.load_plan(path)["schemaVersion"], 1)
 
 
+class FindPagesTests(unittest.TestCase):
+    def find_schema(self):
+        base = schema()
+        base["ContentTemplate"] = obj("ContentTemplate", [field("templateName", "String")])
+        base["Page"]["fields"].extend(
+            [
+                field("uri", "String"),
+                field("slug", "String"),
+                field("title", "String"),
+                field("status", "String"),
+                field("template", "ContentTemplate"),
+            ]
+        )
+        base["RootQueryToPageConnection"] = obj(
+            "RootQueryToPageConnection",
+            [field("nodes", "Page", "[Page]")],
+        )
+        base["RootQuery"]["fields"].extend(
+            [
+                field("pages", "RootQueryToPageConnection"),
+                field("nodeByUri", "Page"),
+            ]
+        )
+        return base
+
+    def test_find_pages_by_template_normalizes_and_sorts_non_test_first(self):
+        def fake_query(q):
+            self.assertIn("t_Page: pages(first: 100)", q)
+            return {
+                "data": {
+                    "t_Page": {
+                        "pageInfo": {"hasNextPage": False, "endCursor": None},
+                        "nodes": [
+                            {
+                                "__typename": "Page",
+                                "uri": "/apsafety-test/",
+                                "slug": "apsafety-test",
+                                "title": "Test",
+                                "status": "publish",
+                                "template": {"__typename": "Template_ApSafety", "templateName": "ApSafety"},
+                                "fields": {"flexible": []},
+                            },
+                            {
+                                "__typename": "Page",
+                                "uri": "/apsafety/",
+                                "slug": "apsafety",
+                                "title": "Live",
+                                "status": "publish",
+                                "template": {"__typename": "Template_ApSafety", "templateName": "ApSafety"},
+                                "fields": {"flexible": None},
+                            },
+                            {
+                                "__typename": "Page",
+                                "uri": "/other/",
+                                "slug": "other",
+                                "title": "Other",
+                                "status": "publish",
+                                "template": {"__typename": "GeneralTemplate", "templateName": "GeneralTemplate"},
+                                "fields": {"flexible": [{"__typename": "FieldsFlexibleHeroLayout"}]},
+                            },
+                        ],
+                    }
+                }
+            }
+
+        res = wp.command_find_pages(self.find_schema(), True, fake_query, template="ApSafetyTemplate")
+        self.assertTrue(res["ok"])
+        self.assertEqual([m["uri"] for m in res["matches"]], ["/apsafety/", "/apsafety-test/"])
+        self.assertEqual(res["matches"][0]["sections"], [])
+        self.assertIn("/apsafety/ (Page, Template_ApSafety, sections: none)", res["summary"])
+
+    def test_find_pages_by_section_matches_he_and_en_layouts_with_pagination(self):
+        calls = []
+
+        def fake_query(q):
+            calls.append(q)
+            if len(calls) == 1:
+                return {
+                    "data": {
+                        "t_Page": {
+                            "pageInfo": {"hasNextPage": True, "endCursor": "c1"},
+                            "nodes": [
+                                {
+                                    "__typename": "Page",
+                                    "uri": "/home/",
+                                    "slug": "home",
+                                    "title": "Home",
+                                    "status": "publish",
+                                    "template": {"__typename": "DefaultTemplate", "templateName": "Default"},
+                                    "fields": {"flexible": [{"__typename": "FieldsFlexibleHeroLayout"}]},
+                                    "enFields": {"enFlexible": []},
+                                }
+                            ],
+                        }
+                    }
+                }
+            self.assertIn('after: "c1"', q)
+            return {
+                "data": {
+                    "t_Page": {
+                        "pageInfo": {"hasNextPage": False, "endCursor": None},
+                        "nodes": [
+                            {
+                                "__typename": "Page",
+                                "uri": "/en/promo/",
+                                "slug": "promo",
+                                "title": "Promo",
+                                "status": "publish",
+                                "template": {"__typename": "GeneralTemplate", "templateName": "GeneralTemplate"},
+                                "fields": {"flexible": []},
+                                "enFields": {"enFlexible": [{"__typename": "EnFieldsEnFlexibleHeroLayout"}]},
+                            }
+                        ],
+                    }
+                }
+            }
+
+        res = wp.command_find_pages(self.find_schema(), True, fake_query, section="FieldsFlexibleHeroLayout")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(res["scanned"], 2)
+        self.assertEqual([m["uri"] for m in res["matches"]], ["/en/promo/", "/home/"])
+        self.assertEqual(res["matches"][0]["enSections"], ["Hero"])
+        self.assertEqual(res["matches"][1]["sections"], ["Hero"])
+
+    def test_find_pages_by_uri_retries_trailing_slash(self):
+        seen = []
+
+        def fake_query(q):
+            seen.append(q)
+            if 'uri: "/apsafety"' in q:
+                return {"data": {"nodeByUri": None}}
+            return {
+                "data": {
+                    "nodeByUri": {
+                        "__typename": "Page",
+                        "uri": "/apsafety/",
+                        "slug": "apsafety",
+                        "title": "Air Pollution",
+                        "status": "publish",
+                        "template": {"__typename": "Template_ApSafety", "templateName": "ApSafety"},
+                        "fields": {"flexible": [{"__typename": "FieldsFlexibleBannerLayout"}]},
+                    }
+                }
+            }
+
+        res = wp.command_find_pages(self.find_schema(), True, fake_query, uri="apsafety")
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(len(res["matches"]), 1)
+        self.assertEqual(res["matches"][0]["uri"], "/apsafety/")
+        self.assertEqual(res["matches"][0]["sections"], ["Banner"])
+
+    def test_find_pages_usage_validation(self):
+        s = self.find_schema()
+        with self.assertRaises(wp.UsageError):
+            wp.command_find_pages(s, True, lambda q: {})
+        with self.assertRaises(wp.UsageError):
+            wp.command_find_pages(s, True, lambda q: {}, template="A", section="B")
+        with self.assertRaises(wp.UsageError):
+            wp.command_find_pages(s, True, lambda q: {}, template="A", types="Bogus")
+        with self.assertRaises(wp.UsageError):
+            wp.command_find_pages(s, True, lambda q: {}, template="A", limit=0)
+
+
 if __name__ == "__main__":
     unittest.main()

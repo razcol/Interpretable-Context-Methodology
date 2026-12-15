@@ -1,6 +1,6 @@
 ---
 name: wp-graphql
-description: "Run fixed commands against this project's WordPress GraphQL schema for ACF sections, options pages, and templates. Use when the task needs live section patterns, where a type is attached, the field tree for a section or type name, select choices, a check of one .gql fragment or every fragment in the repo, or a comparison of a field plan with the live group. Pass the section name, Type.field, or fragment path. Do not write a GraphQL query, introspection, or sign-in script."
+description: "Run fixed commands against this project's WordPress GraphQL schema and live pages for ACF sections, options pages, and templates. Use when the task needs live section patterns, where a type is attached, the field tree for a section or type name, select choices, a check of one .gql fragment or every fragment in the repo, a comparison of a field plan with the live group, or which live WordPress pages use a template/section (and which flexible sections sit on a URI). Pass the section name, Type.field, fragment path, or find-pages flag. Do not write a GraphQL query, introspection, or sign-in script."
 ---
 
 # WP GraphQL
@@ -18,6 +18,9 @@ python3 scripts/wp_graphql.py choices ButtonFields.variant --repo /path/to/next
 python3 scripts/wp_graphql.py check-fragment /path/to/File.gql --repo /path/to/next
 python3 scripts/wp_graphql.py check-repo --repo /path/to/next
 python3 scripts/wp_graphql.py diff-group ImageGrid --plan /path/to/field-plan.json --repo /path/to/next
+python3 scripts/wp_graphql.py find-pages --template ApSafety --repo /path/to/next
+python3 scripts/wp_graphql.py find-pages --section CarbookSection --repo /path/to/next
+python3 scripts/wp_graphql.py find-pages --uri /apsafety/ --repo /path/to/next
 ```
 
 Add `--refresh` only when the user just changed ACF and the cached schema would be stale. The cache lasts 15 minutes.
@@ -34,6 +37,9 @@ Add `--refresh` only when the user just changed ACF and the cached schema would 
 | Does this one fragment match the live type? | `check-fragment FILE` | `summary` |
 | Which fragments in this repo select a field the schema does not have? | `check-repo` | `summary`, then `problems` and `notCompared` |
 | Does the ACF group the user built match a field plan? | `diff-group NAME --plan FILE` | `matches`, then `summary` |
+| Which live WordPress pages use template NAME (and what flexible sections are on them)? | `find-pages --template NAME` | `summary`, then `matches` |
+| Which live WordPress pages place flexible section NAME? | `find-pages --section NAME` | `summary`, then `matches` |
+| What template and ordered flexible sections does one live URI have? | `find-pages --uri /path/` | `summary`, then `matches` |
 
 `section` looks for `app/components/Sections/<Name>/<Name>.gql` or `code/app/components/Sections/<Name>/<Name>.gql` and includes that comparison. Use `check-fragment` when the file is somewhere else. Use `type` for `siteSettings`, `carsBoardSettings`, `Template_ContactUs`, and any other name that is not a flexible layout.
 
